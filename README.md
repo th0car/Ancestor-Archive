@@ -1,5 +1,93 @@
 # Ancestor-Archive
 
+Ancestor-Archive is a static site generator for genealogy photo archives. It scans a `photos/` folder, reads `*_collage_data.json` files, derives people directly from the unique `personId` values found there, and writes a browsable HTML site with no JavaScript.
+
+## What it generates
+
+- A root landing page with links to the photo and person lists.
+- One static photo page per archive folder.
+- One static person page per unique `personId` found in collage metadata.
+- A copied asset tree under `site/assets/photos/...` so the output can be browsed directly from disk or a USB stick.
+
+## Input layout
+
+By default, the generator reads from `photos/` in the current working directory and expects this structure:
+
+```text
+photos/
+  00003/
+    00003.jpg
+    00003_tn.png
+    00003_collage.png
+    00003_collage_tn.png
+    00003_collage_data.json
+    collage_assets/
+      00003_tn_01__TM0002_axel-jonsson-1904.png
+      00003_tn_02__TM0003_svea-anna-paulina-gefvert-1911.png
+```
+
+The `*_collage_data.json` file is the source of the person-to-photo links.
+
+Example:
+
+```json
+{
+  "imageId": "00003",
+  "collageFile": "00003_collage.png",
+  "people": [
+    {
+      "personId": "TM0002_axel-jonsson-1904",
+      "name": "TM0002_axel-jonsson-1904",
+      "thumbFile": "00003/collage_assets/00003_tn_01__TM0002_axel-jonsson-1904.png"
+    }
+  ]
+}
+```
+
+## People
+
+The person list is generated automatically from the `personId` values found in your collage metadata. For now, that means each person page is labeled by `personId` only.
+
+Example collage entry:
+
+```json
+{
+  "personId": "TM0002_axel-jonsson-1904",
+  "thumbFile": "00003/collage_assets/00003_tn_01__TM0002_axel-jonsson-1904.png"
+}
+```
+
+## Build and run
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Build the TypeScript generator:
+
+```bash
+npm run build
+```
+
+Generate the site with the default paths:
+
+```bash
+npm start
+```
+
+Or run with explicit paths:
+
+```bash
+node dist/index.js --photos ./photos --out ./site
+```
+
+### Command-line options
+
+- `--photos <dir>`: source archive root, default `./photos`
+- `--out <dir>`: output directory, default `./site`
+
 ## Development
 
 Enter the dev shell:
@@ -8,25 +96,7 @@ Enter the dev shell:
 nix-shell
 ```
 
-Install dependencies:
-
-```bash
-npm install
-```
-
-Build TypeScript:
-
-```bash
-npm run build
-```
-
-Run the compiled app:
-
-```bash
-npm start
-```
-
-Watch and rebuild on changes:
+Watch TypeScript changes:
 
 ```bash
 npm run dev
@@ -38,35 +108,14 @@ Lint the project:
 npm run lint
 ```
 
-Auto-fix lint issues:
-
-```bash
-npm run lint:fix
-```
-
-Format all files:
+Format files:
 
 ```bash
 npm run format
 ```
 
-Check formatting without changing files:
+## Notes
 
-```bash
-npm run format:check
-```
-
-## Git Hooks
-
-This project uses a pre-commit hook via Husky + lint-staged.
-
-On each commit, staged files are auto-formatted and linted:
-
-- `*.{ts,mts,cts,js,mjs,cjs}` → `eslint --fix` and `prettier --write`
-- `*.{json,md,yml,yaml}` → `prettier --write`
-
-If hooks are not installed yet, run:
-
-```bash
-npm run prepare
-```
+- The site is intentionally minimal and does not use client-side JavaScript.
+- Unknown `personId` values are not special at this stage because the person list is derived directly from the photo metadata itself.
+- The generator preserves the archive assets in the output so the result stays portable.
