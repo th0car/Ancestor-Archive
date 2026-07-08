@@ -4,3 +4,5 @@ dist/
 .env
 .env.local
 *.log
+# Person lookup (kept outside the repository in SOURCE ancestor-archive)
+photos/persons/persons.json

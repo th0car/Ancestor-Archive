@@ -119,3 +119,31 @@ npm run format
 - The site is intentionally minimal and does not use client-side JavaScript.
 - Unknown `personId` values are not special at this stage because the person list is derived directly from the photo metadata itself.
 - The generator preserves the archive assets in the output so the result stays portable.
+
+## External SOURCE folder (recommended)
+
+This project treats your archival data as immutable source material. Keep a single copy of person metadata and images in an external SOURCE folder (for example `/home/thomas/Documents/ancestor-archive`) and point the generator at that folder rather than checking the data into the repository.
+
+Recommended layout (external folder):
+
+```text
+/home/thomas/Documents/ancestor-archive/
+  photos/
+    <image folders and thumbnails>
+    persons/
+      persons.json
+      <person-main-images>
+```
+
+Run the generator pointing to the external folder (this command uses the `photos` symlink in the repo but reads the real external path):
+
+```bash
+# preferred: point to the external `photos/persons` folder
+node dist/index.js --photos photos --out site --personsDir /home/thomas/Documents/ancestor-archive/photos/persons
+```
+
+Notes:
+
+- The repository may contain a symlink `photos -> /home/thomas/Documents/ancestor-archive/photos`; git will track the symlink itself but not the external files.
+- `photos/persons/persons.json` is ignored by the repository (see `.gitignore`) so your local `persons.json` will not be committed.
+- The generator will only read from the external folder; it will never modify or delete files under your SOURCE folder.

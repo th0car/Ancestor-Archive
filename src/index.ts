@@ -1,9 +1,11 @@
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile, stat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 interface CliOptions {
   photosRoot: string;
   outputDir: string;
+  personsDir?: string;
+  copyConcurrency?: number;
 }
 
 interface CollagePersonEntry {
@@ -57,6 +59,14 @@ interface IssueCollector {
   warnings: string[];
 }
 
+interface PersonLookupEntry {
+  fullName?: string;
+  yearOfBirth?: number;
+  placeOfBirth?: string;
+  wikitreeId?: string;
+  mainImage?: string;
+}
+
 const DEFAULT_PHOTOS_ROOT = path.resolve(process.cwd(), "photos");
 const DEFAULT_OUTPUT_DIR = path.resolve(process.cwd(), "site");
 
@@ -83,8 +93,64 @@ async function run(): Promise<void> {
   await mkdir(outputAssetsRoot, { recursive: true });
   await copyPhotoAssets(photos, outputAssetsRoot);
 
+  // Determine `personsDir`.
+  // Prefer an external SOURCE folder when `options.photosRoot` is a symlinked path
+  // that resolves outside the repository. If `--personsDir` is explicitly
+  // provided, use it; otherwise use the realpath of `--photos` + '/persons'
+  // when that realpath is outside the repo root.
+  const repoRoot = process.cwd();
+  let personsDir: string | undefined = undefined;
+
+  if (options.personsDir) {
+    personsDir = path.resolve(options.personsDir);
+  } else {
+    try {
+      const realPhotosRoot = await realpath(options.photosRoot);
+      const photosOutsideRepo =
+        !realPhotosRoot.startsWith(repoRoot + path.sep) && realPhotosRoot !== repoRoot;
+      if (photosOutsideRepo) {
+        personsDir = path.join(realPhotosRoot, "persons");
+      } else {
+        personsDir = path.join(options.photosRoot, "persons");
+      }
+    } catch {
+      personsDir = path.join(options.photosRoot, "persons");
+    }
+  }
+
+  try {
+    // Resolve final personsDir for safety checks, prefer realpath when available
+    let resolvedPersonsDir = personsDir;
+    try {
+      resolvedPersonsDir = await realpath(personsDir);
+    } catch {
+      resolvedPersonsDir = path.resolve(personsDir);
+    }
+
+    const relative = path.relative(repoRoot, resolvedPersonsDir);
+    const isInsideRepo =
+      relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    if (isInsideRepo) {
+      console.warn(
+        `[Ancestor-Archive] Warning: personsDir ${resolvedPersonsDir} resolves inside the repository. ` +
+          "Using an external SOURCE folder is recommended for immutable data.",
+      );
+    }
+  } catch {
+    // ignore
+  }
+
+  const personLookup = await loadPersonLookup(personsDir, issues);
+  await copyPersonAssets(
+    personsDir,
+    options.outputDir,
+    personLookup,
+    issues,
+    options.copyConcurrency ?? 8,
+  );
+
   const personPages = buildPersonPages(photos);
-  await writeSite(options.outputDir, photos, personPages);
+  await writeSite(options.outputDir, photos, personPages, personLookup);
 
   for (const warning of issues.warnings) {
     console.warn(`[Ancestor-Archive] ${warning}`);
@@ -106,6 +172,19 @@ function parseArgs(argv: string[]): CliOptions {
 
     if (argument === "--photos" && index + 1 < argv.length) {
       options.photosRoot = path.resolve(argv[index + 1]);
+      index += 1;
+      continue;
+    }
+
+    if (argument === "--personsDir" && index + 1 < argv.length) {
+      options.personsDir = path.resolve(argv[index + 1]);
+      index += 1;
+      continue;
+    }
+
+    if (argument === "--concurrency" && index + 1 < argv.length) {
+      const v = Number(argv[index + 1]);
+      if (!Number.isNaN(v) && v > 0) options.copyConcurrency = v;
       index += 1;
       continue;
     }
@@ -133,7 +212,7 @@ function printHelp(): void {
       "Ancestor-Archive static site generator",
       "",
       "Usage:",
-      "  node dist/index.js [--photos <dir>] [--out <dir>]",
+      "  node dist/index.js [--photos <dir>] [--out <dir>] [--personsDir <dir>] [--concurrency <n>]",
       "",
       "Defaults:",
       `  --photos ${DEFAULT_PHOTOS_ROOT}`,
@@ -235,20 +314,24 @@ function buildPersonPages(photos: PhotoRecord[]): PersonPageRecord[] {
 
   for (const photo of photos) {
     for (const person of photo.people) {
-      const existingPage = pagesById.get(person.personId);
+      const rawId = person.personId ?? "";
+      const canonicalId = rawId.split("_")[0].trim();
+      if (!canonicalId) continue;
+
+      const existingPage = pagesById.get(canonicalId);
       const page = existingPage ?? {
-        personId: person.personId,
+        personId: canonicalId,
         photos: [],
       };
 
       if (existingPage === undefined) {
-        pagesById.set(person.personId, page);
+        pagesById.set(canonicalId, page);
       }
 
       page.photos.push({
         imageId: photo.imageId,
         photoPageFile: photoPageFileName(photo.imageId),
-        thumbFile: person.thumbFile,
+        thumbFile: photo.photoThumbFile,
         title: photo.collageData.title ?? photo.imageId,
       });
     }
@@ -256,10 +339,7 @@ function buildPersonPages(photos: PhotoRecord[]): PersonPageRecord[] {
 
   return [...pagesById.values()]
     .sort((left, right) => left.personId.localeCompare(right.personId))
-    .map((page) => ({
-      ...page,
-      photos: page.photos, // preserve insertion order (first-seen)
-    }));
+    .map((page) => ({ ...page, photos: page.photos }));
 }
 
 async function copyPhotoAssets(photos: PhotoRecord[], outputAssetsRoot: string): Promise<void> {
@@ -269,10 +349,76 @@ async function copyPhotoAssets(photos: PhotoRecord[], outputAssetsRoot: string):
   }
 }
 
+async function loadPersonLookup(
+  personsDir: string,
+  issues: IssueCollector,
+): Promise<Map<string, PersonLookupEntry>> {
+  const map = new Map<string, PersonLookupEntry>();
+  try {
+    const personsPath = path.join(personsDir, "persons.json");
+    const raw = await readFile(personsPath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+        if (val && typeof val === "object") {
+          map.set(key, val as PersonLookupEntry);
+        } else {
+          issues.warnings.push(`Invalid person entry for ${key} in ${personsPath}`);
+        }
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    issues.warnings.push(`Could not load persons.json from ${personsDir}: ${message}`);
+  }
+  return map;
+}
+
+async function copyPersonAssets(
+  personsDir: string,
+  outputDir: string,
+  lookup: Map<string, PersonLookupEntry>,
+  issues: IssueCollector,
+  concurrency = 8,
+): Promise<void> {
+  const destRoot = path.join(outputDir, "assets", "persons");
+  await mkdir(destRoot, { recursive: true });
+
+  const tasks: Array<() => Promise<void>> = [];
+  for (const [personId, entry] of lookup.entries()) {
+    if (!entry.mainImage) continue;
+    const src = path.join(personsDir, entry.mainImage);
+    const destDir = path.join(destRoot, personId);
+    const dest = path.join(destDir, entry.mainImage);
+    tasks.push(async () => {
+      try {
+        await mkdir(destDir, { recursive: true });
+        // If dest exists, skip copying to avoid unnecessary I/O
+        try {
+          await stat(dest);
+          return;
+        } catch {
+          // does not exist, proceed
+        }
+        await cp(src, dest, { force: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        issues.warnings.push(`Could not copy mainImage for ${personId}: ${message}`);
+      }
+    });
+  }
+
+  for (let i = 0; i < tasks.length; i += concurrency) {
+    const batch = tasks.slice(i, i + concurrency).map((fn) => fn());
+    await Promise.all(batch);
+  }
+}
+
 async function writeSite(
   outputDir: string,
   photos: PhotoRecord[],
   personPages: PersonPageRecord[],
+  personLookup: Map<string, PersonLookupEntry>,
 ): Promise<void> {
   await writeFile(path.join(outputDir, "index.html"), renderRootPage(photos, personPages), "utf8");
 
@@ -285,18 +431,22 @@ async function writeSite(
   await writeFile(path.join(photosListDir, "index.html"), renderPhotoListPage(photos), "utf8");
   await writeFile(
     path.join(peopleListDir, "index.html"),
-    renderPersonListPage(personPages),
+    renderPersonListPage(personPages, personLookup),
     "utf8",
   );
 
   for (const photo of photos) {
     const photoPagePath = path.join(photosListDir, photoPageFileName(photo.imageId));
-    await writeFile(photoPagePath, renderPhotoPage(outputDir, photo, personPages), "utf8");
+    await writeFile(
+      photoPagePath,
+      renderPhotoPage(outputDir, photo, personPages, personLookup),
+      "utf8",
+    );
   }
 
   for (const person of personPages) {
     const personPagePath = path.join(peopleListDir, personPageFileName(person.personId));
-    await writeFile(personPagePath, renderPersonPage(outputDir, person), "utf8");
+    await writeFile(personPagePath, renderPersonPage(outputDir, person, personLookup), "utf8");
   }
 }
 
@@ -331,7 +481,6 @@ function renderPhotoListPage(photos: PhotoRecord[]): string {
           </a>
           <div class="card-body">
             <h2><a href="${escapeAttribute(photoPage)}">${escapeHtml(photo.collageData.title || photo.imageId)}</a></h2>
-            <p>${escapeHtml(photo.collageData.people.length.toString())} identified person(s)</p>
           </div>
         </article>
       `;
@@ -353,14 +502,20 @@ function renderPhotoListPage(photos: PhotoRecord[]): string {
   );
 }
 
-function renderPersonListPage(personPages: PersonPageRecord[]): string {
+function renderPersonListPage(
+  personPages: PersonPageRecord[],
+  lookup: Map<string, PersonLookupEntry>,
+): string {
   const cards = personPages
     .map((person) => {
-      const representativeThumb = person.photos[0]?.thumbFile;
-      const imageMarkup =
-        representativeThumb === undefined
-          ? `<div class="empty-thumb">No photo</div>`
-          : `<img src="${escapeAttribute(relativeAssetPath("people/index.html", person.photos[0].imageId, representativeThumb))}" alt="${escapeAttribute(person.personId)} thumbnail" title="${escapeAttribute(person.personId)}" />`;
+      const meta = lookup.get(person.personId);
+      const displayName = meta?.fullName ?? person.personId;
+      const mainImage = meta?.mainImage;
+      const imageMarkup = mainImage
+        ? `<img src="${escapeAttribute(relativePersonAssetPath("people/index.html", person.personId, mainImage))}" alt="${escapeAttribute(displayName)} thumbnail" title="${escapeAttribute(displayName)}" />`
+        : person.photos[0]?.thumbFile
+          ? `<img src="${escapeAttribute(relativeAssetPath("people/index.html", person.photos[0].imageId, person.photos[0].thumbFile))}" alt="${escapeAttribute(displayName)} thumbnail" title="${escapeAttribute(displayName)}" />`
+          : `<div class="empty-thumb">No photo</div>`;
 
       return `
         <article class="card">
@@ -368,7 +523,7 @@ function renderPersonListPage(personPages: PersonPageRecord[]): string {
             ${imageMarkup}
           </a>
           <div class="card-body">
-            <h2><a href="${escapeAttribute(personPageFileName(person.personId))}">${escapeHtml(person.personId)}</a></h2>
+            <h2><a href="${escapeAttribute(personPageFileName(person.personId))}">${escapeHtml(displayName)}</a></h2>
             <p>${escapeHtml(person.photos.length.toString())} photo(s)</p>
           </div>
         </article>
@@ -395,6 +550,7 @@ function renderPhotoPage(
   outputDir: string,
   photo: PhotoRecord,
   personPages: PersonPageRecord[],
+  personLookup: Map<string, PersonLookupEntry>,
 ): string {
   const photoPagePath = path.join(outputDir, "photos", photoPageFileName(photo.imageId));
   const imageSource = relativeAssetPath(photoPagePath, photo.imageId, photo.imageFile);
@@ -422,7 +578,8 @@ function renderPhotoPage(
 
   const personLinks = photo.people
     .map((person) => {
-      const page = personPages.find((entry) => entry.personId === person.personId);
+      const canonicalPersonId = (person.personId ?? "").split("_")[0].trim();
+      const page = personPages.find((entry) => entry.personId === canonicalPersonId);
       if (page === undefined) {
         return `
           <li class="person-chip unresolved">
@@ -431,11 +588,14 @@ function renderPhotoPage(
         `;
       }
 
+      const meta = personLookup.get(page.personId);
+      const displayName = meta?.fullName ?? page.personId;
+
       return `
         <li class="person-chip">
           <a href="${escapeAttribute(path.posix.join("..", "people", personPageFileName(page.personId)))}">
-            <img src="${escapeAttribute(relativeAssetPath(photoPagePath, photo.imageId, person.thumbFile))}" alt="${escapeAttribute(page.personId)} thumbnail" title="${escapeAttribute(page.personId)}" />
-            <span>${escapeHtml(page.personId)}</span>
+            <img src="${escapeAttribute(relativeAssetPath(photoPagePath, photo.imageId, person.thumbFile))}" alt="${escapeAttribute(displayName)} thumbnail" title="${escapeAttribute(displayName)}" />
+            <span>${escapeHtml(displayName)}</span>
           </a>
         </li>
       `;
@@ -472,8 +632,30 @@ function renderPhotoPage(
   );
 }
 
-function renderPersonPage(outputDir: string, person: PersonPageRecord): string {
+function renderPersonPage(
+  outputDir: string,
+  person: PersonPageRecord,
+  lookup: Map<string, PersonLookupEntry>,
+): string {
   const personPagePath = path.join(outputDir, "people", personPageFileName(person.personId));
+  const meta = lookup.get(person.personId);
+  const displayName = meta?.fullName ?? person.personId;
+  const mainImageMarkup = meta?.mainImage
+    ? `<section class="photo-frame"><figure><img src="${escapeAttribute(relativePersonAssetPath(personPagePath, person.personId, meta.mainImage))}" alt="${escapeAttribute(displayName)}" style="height:200px;width:auto;max-width:100%;object-fit:contain;display:block;" /></figure></section>`
+    : "";
+
+  const metaParts: string[] = [];
+  if (meta?.yearOfBirth !== undefined) {
+    metaParts.push(`<p><strong>Born:</strong> ${escapeHtml(String(meta.yearOfBirth))}</p>`);
+  }
+  if (meta?.placeOfBirth) {
+    metaParts.push(`<p><strong>Place of birth:</strong> ${escapeHtml(meta.placeOfBirth)}</p>`);
+  }
+  if (meta?.wikitreeId) {
+    const wtUrl = `https://www.wikitree.com/wiki/${meta.wikitreeId}`;
+    metaParts.push(`<p><a href="${escapeAttribute(wtUrl)}">Wikitree profile</a></p>`);
+  }
+
   const photoCards = person.photos
     .map((photo) => {
       const thumbSource = relativeAssetPath(personPagePath, photo.imageId, photo.thumbFile);
@@ -482,23 +664,29 @@ function renderPersonPage(outputDir: string, person: PersonPageRecord): string {
           <a class="thumb-link" href="${escapeAttribute(path.posix.join("..", "photos", photo.photoPageFile))}">
               <img src="${escapeAttribute(thumbSource)}" alt="${escapeAttribute(photo.title ?? photo.imageId)} thumbnail" title="${escapeAttribute(photo.title ?? photo.imageId)}" />
           </a>
-          <div class="card-body">
-            <h2><a href="${escapeAttribute(path.posix.join("..", "photos", photo.photoPageFile))}">${escapeHtml(photo.title ?? photo.imageId)}</a></h2>
-          </div>
+          
         </article>
       `;
     })
     .join("");
 
   return renderDocument(
-    `${person.personId} person`,
+    `${displayName} person`,
     `
       <main>
-        <header class="page-header">
-          <p class="eyebrow">Person detail</p>
-          <h1>${escapeHtml(person.personId)}</h1>
-          <p>${escapeHtml(person.photos.length.toString())} photo(s)</p>
-        </header>
+        <section class="page-header person-top">
+          <div style="display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;">
+            <div style="flex:1 1 320px;min-width:0;">
+              <p class="eyebrow">Person detail</p>
+              <h1>${escapeHtml(displayName)}</h1>
+              <p>${escapeHtml(person.photos.length.toString())} photo(s)</p>
+              ${metaParts.length ? `<div class="photo-meta" style="margin-top:12px">${metaParts.join("")}</div>` : ""}
+            </div>
+            <div style="flex:0 0 240px;">
+              ${mainImageMarkup}
+            </div>
+          </div>
+        </section>
 
         <section>
           <h2>Photos featuring this person</h2>
@@ -834,6 +1022,22 @@ function relativeAssetPath(pagePath: string, imageId: string, fileName: string):
     "photos",
     imageId,
     imageRelativeFileName,
+  );
+  return path.relative(path.dirname(pagePath), assetPath).split(path.sep).join("/");
+}
+
+function relativePersonAssetPath(pagePath: string, personId: string, fileName: string): string {
+  const normalizedFileName = fileName
+    .replaceAll("\\", "/")
+    .replace(/^[./]+/, "")
+    .replace(/^\/+/, "");
+  const assetPath = path.join(
+    path.dirname(pagePath),
+    "..",
+    "assets",
+    "persons",
+    personId,
+    normalizedFileName,
   );
   return path.relative(path.dirname(pagePath), assetPath).split(path.sep).join("/");
 }
