@@ -1,9 +1,8 @@
-{ pkgs ? import <nixpkgs> {} }:
-
+{pkgs ? import <nixpkgs> {}}:
 pkgs.mkShell {
   packages = with pkgs; [
     nodejs_22
-    nodePackages.npm-check-updates
+    npm-check-updates
     git
   ];
 
