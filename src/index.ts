@@ -1,6 +1,8 @@
 import { cp, mkdir, readFile, readdir, rm, writeFile, stat, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { resolveMainImageSource } from "./person-main-image";
+
 interface CliOptions {
   photosRoot: string;
   outputDir: string;
@@ -432,8 +434,12 @@ async function copyPersonAssets(
   const tasks: Array<() => Promise<void>> = [];
   for (const [personId, entry] of lookup.entries()) {
     if (!entry.mainImage) continue;
-    const prefix = personId.slice(0, 2).toUpperCase();
-    const src = path.join(personsDir, `${prefix}_MainImages`, entry.mainImage);
+
+    const resolvedSource = await resolveMainImageSource(personsDir, personId, entry.mainImage);
+    if (!resolvedSource) {
+      continue;
+    }
+
     const destDir = path.join(destRoot, personId);
     const dest = path.join(destDir, entry.mainImage);
     tasks.push(async () => {
@@ -446,7 +452,7 @@ async function copyPersonAssets(
         } catch {
           // does not exist, proceed
         }
-        await cp(src, dest, { force: true });
+        await cp(resolvedSource, dest, { force: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         issues.warnings.push(`Could not copy mainImage for ${personId}: ${message}`);
