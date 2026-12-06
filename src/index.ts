@@ -32,6 +32,7 @@ interface CollageDataFile {
 interface PhotoRecord {
   imageId: string;
   sourceDir: string;
+  sourceRelativeDir: string;
   imageFile: string;
   photoThumbFile: string;
   collageData: CollageDataFile;
@@ -54,6 +55,7 @@ interface PersonPhotoLink {
   imageId: string;
   photoPageFile: string;
   thumbFile: string;
+  photoThumbFile: string;
   title?: string;
 }
 
@@ -67,10 +69,33 @@ interface PersonLookupEntry {
   placeOfBirth?: string;
   wikitreeId?: string;
   mainImage?: string;
+  gedcomId?: string;
+  calc_display_name?: string;
+
+  wt_preferred_name?: string;
+  wt_proper_name?: string;
+  wt_middle_name?: string;
+  wt_other_nicknames?: string;
+  wt_last_name?: string;
+  wt_current_name?: string;
 }
 
-const DEFAULT_PHOTOS_ROOT = path.resolve(process.cwd(), "photos");
-const DEFAULT_OUTPUT_DIR = path.resolve(process.cwd(), "site");
+const DEFAULT_ARCHIVE_ROOT = path.resolve(
+  process.env.ANCESTOR_ARCHIVE_ROOT ??
+    "/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data",
+);
+const DEFAULT_EXPORT_DIR = path.resolve(
+  process.env.ANCESTOR_ARCHIVE_EXPORT_DIR ?? path.join(DEFAULT_ARCHIVE_ROOT, "export-data"),
+);
+const DEFAULT_PHOTOS_ROOT = path.resolve(
+  process.env.ANCESTOR_ARCHIVE_PHOTOS_ROOT ?? DEFAULT_EXPORT_DIR,
+);
+const DEFAULT_PERSONS_DIR = path.resolve(
+  process.env.ANCESTOR_ARCHIVE_PERSONS_DIR ?? path.join(DEFAULT_ARCHIVE_ROOT, "persons"),
+);
+const DEFAULT_OUTPUT_DIR = path.resolve(
+  process.env.ANCESTOR_ARCHIVE_OUTPUT_DIR ?? path.join(process.cwd(), "site"),
+);
 
 function main(): void {
   void run().catch((error: unknown) => {
@@ -101,28 +126,10 @@ async function run(): Promise<void> {
   // that resolves outside the repository. If `--personsDir` is explicitly
   // provided, use it; otherwise use the realpath of `--photos` + '/persons'
   // when that realpath is outside the repo root.
-  const repoRoot = process.cwd();
-  let personsDir: string | undefined = undefined;
-
-  if (options.personsDir) {
-    personsDir = path.resolve(options.personsDir);
-  } else {
-    try {
-      const realPhotosRoot = await realpath(options.photosRoot);
-      const photosOutsideRepo =
-        !realPhotosRoot.startsWith(repoRoot + path.sep) && realPhotosRoot !== repoRoot;
-      if (photosOutsideRepo) {
-        personsDir = path.join(realPhotosRoot, "persons");
-      } else {
-        personsDir = path.join(options.photosRoot, "persons");
-      }
-    } catch {
-      personsDir = path.join(options.photosRoot, "persons");
-    }
-  }
+  const personsDir = path.resolve(options.personsDir ?? DEFAULT_PERSONS_DIR);
 
   try {
-    // Resolve final personsDir for safety checks, prefer realpath when available
+    const repoRoot = process.cwd();
     let resolvedPersonsDir = personsDir;
     try {
       resolvedPersonsDir = await realpath(personsDir);
@@ -168,6 +175,7 @@ function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
     photosRoot: DEFAULT_PHOTOS_ROOT,
     outputDir: DEFAULT_OUTPUT_DIR,
+    personsDir: DEFAULT_PERSONS_DIR,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -219,6 +227,7 @@ function printHelp(): void {
       "",
       "Defaults:",
       `  --photos ${DEFAULT_PHOTOS_ROOT}`,
+      `  --personsDir ${DEFAULT_PERSONS_DIR}`,
       `  --out ${DEFAULT_OUTPUT_DIR}`,
     ].join("\n"),
   );
@@ -233,24 +242,49 @@ async function ensureDirectoryExists(targetPath: string, label: string): Promise
   }
 }
 
-async function scanPhotos(photosRoot: string, issues: IssueCollector): Promise<PhotoRecord[]> {
-  const entries = await readdir(photosRoot, { withFileTypes: true });
-  const photoDirectories = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((left, right) => left.localeCompare(right));
+async function findPhotoDirectories(root: string): Promise<string[]> {
+  const directories: string[] = [];
 
+  async function visit(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name === "persons" || entry.name === "collage_assets") continue;
+
+      const child = path.join(directory, entry.name);
+      const directoryEntries = await readdir(child, { withFileTypes: true });
+      const directMatch = directoryEntries.some(
+        (childEntry) => childEntry.isFile() && childEntry.name.endsWith("_collage_data.json"),
+      );
+      const nestedMatch = (await findCollageDataPath(child, entry.name)) !== null;
+
+      if (directMatch || nestedMatch) {
+        directories.push(child);
+      } else {
+        await visit(child);
+      }
+    }
+  }
+
+  await visit(root);
+  return directories.sort((left, right) => left.localeCompare(right));
+}
+
+async function scanPhotos(photosRoot: string, issues: IssueCollector): Promise<PhotoRecord[]> {
+  const sourceDirectories = await findPhotoDirectories(photosRoot);
   const photos: PhotoRecord[] = [];
 
-  for (const directoryName of photoDirectories) {
-    const sourceDir = path.join(photosRoot, directoryName);
-    const collageDataPath = path.join(sourceDir, `${directoryName}_collage_data.json`);
+  for (const sourceDir of sourceDirectories) {
+    const directoryName = path.basename(sourceDir);
+    const collageDataPath = await findCollageDataPath(sourceDir, directoryName);
+    const sourceRelativeDir = path.relative(photosRoot, sourceDir).split(path.sep).join("/");
 
     try {
-      const directoryEntries = await readdir(sourceDir, { withFileTypes: true });
-      const sourceFileNames = directoryEntries
-        .filter((entry) => entry.isFile())
-        .map((entry) => entry.name);
+      if (!collageDataPath) {
+        throw new Error(`Missing ${directoryName}_collage_data.json`);
+      }
+
+      const sourceFileNames = await listSourceFileNames(sourceDir);
       const imageFile = findBaseImageFile(sourceFileNames, directoryName);
       const photoThumbFile = findPhotoThumbnailFile(sourceFileNames, directoryName);
 
@@ -298,6 +332,7 @@ async function scanPhotos(photosRoot: string, issues: IssueCollector): Promise<P
       photos.push({
         imageId: directoryName,
         sourceDir,
+        sourceRelativeDir,
         imageFile,
         photoThumbFile,
         collageData,
@@ -334,7 +369,8 @@ function buildPersonPages(photos: PhotoRecord[]): PersonPageRecord[] {
       page.photos.push({
         imageId: photo.imageId,
         photoPageFile: photoPageFileName(photo.imageId),
-        thumbFile: photo.photoThumbFile,
+        thumbFile: person.thumbFile,
+        photoThumbFile: photo.photoThumbFile,
         title: photo.collageData.title ?? photo.imageId,
       });
     }
@@ -347,7 +383,7 @@ function buildPersonPages(photos: PhotoRecord[]): PersonPageRecord[] {
 
 async function copyPhotoAssets(photos: PhotoRecord[], outputAssetsRoot: string): Promise<void> {
   for (const photo of photos) {
-    const destination = path.join(outputAssetsRoot, photo.imageId);
+    const destination = path.join(outputAssetsRoot, ...photo.sourceRelativeDir.split("/"));
     await cp(photo.sourceDir, destination, { recursive: true });
   }
 }
@@ -415,6 +451,17 @@ async function loadPersonLookup(
       }
 
       map.set(personId, value as PersonLookupEntry);
+
+      const canonicalId = personId.split("_")[0].trim();
+      if (canonicalId) {
+        const existing = map.get(canonicalId);
+        if (existing && existing !== (value as PersonLookupEntry)) {
+          throw new Error(
+            `Duplicate canonical personId ${canonicalId} found while reading ${personsPath}`,
+          );
+        }
+        map.set(canonicalId, value as PersonLookupEntry);
+      }
     }
   }
 
@@ -475,12 +522,11 @@ async function writeSite(
   await writeFile(path.join(outputDir, "index.html"), renderRootPage(photos, personPages), "utf8");
 
   const photosListDir = path.join(outputDir, "photos");
-  const peopleListDir = path.join(outputDir, "people");
-
   await mkdir(photosListDir, { recursive: true });
-  await mkdir(peopleListDir, { recursive: true });
-
   await writeFile(path.join(photosListDir, "index.html"), renderPhotoListPage(photos), "utf8");
+
+  const peopleListDir = path.join(outputDir, "people");
+  await mkdir(peopleListDir, { recursive: true });
   await writeFile(
     path.join(peopleListDir, "index.html"),
     renderPersonListPage(personPages, personLookup),
@@ -561,7 +607,8 @@ function renderPersonListPage(
   const items = personPages
     .map((person) => {
       const meta = lookup.get(person.personId);
-      const displayName = meta?.fullName ?? person.personId;
+      const displayName =
+        meta?.calc_display_name?.trim() || meta?.fullName?.trim() || person.personId;
       const mainImage = meta?.mainImage;
       const imageMarkup = mainImage
         ? `<img src="${escapeAttribute(relativePersonAssetPath("people/index.html", person.personId, mainImage))}" alt="${escapeAttribute(displayName)} thumbnail" />`
@@ -628,13 +675,12 @@ function renderPhotoPage(
       const canonicalPersonId = (person.personId ?? "").split("_")[0].trim();
       const page = personPages.find((entry) => entry.personId === canonicalPersonId);
       if (page === undefined) {
-        return `
-          <span class="person-unresolved">${escapeHtml(person.personId)}</span>
-        `;
+        return `<span class="person-unresolved">${escapeHtml(person.personId)}</span>`;
       }
 
-      const meta = personLookup.get(page.personId);
-      const displayName = meta?.fullName ?? page.personId;
+      const meta = resolvePersonMeta(personLookup, page.personId);
+      const displayName =
+        meta?.calc_display_name?.trim() || meta?.fullName?.trim() || page.personId;
 
       return `
         <a class="photo-strip-item" href="${escapeAttribute(path.posix.join("..", "people", personPageFileName(page.personId)))}">
@@ -681,8 +727,8 @@ function renderPersonPage(
   lookup: Map<string, PersonLookupEntry>,
 ): string {
   const personPagePath = path.join(outputDir, "people", personPageFileName(person.personId));
-  const meta = lookup.get(person.personId);
-  const displayName = meta?.fullName ?? person.personId;
+  const meta = resolvePersonMeta(lookup, person.personId);
+  const displayName = meta?.calc_display_name?.trim() || meta?.fullName?.trim() || person.personId;
   const wikiTreeLogoSource = relativeAppAssetPath(personPagePath, "wikitree_logo.jpg");
   const mainImageMarkup = meta?.mainImage
     ? `<img src="${escapeAttribute(relativePersonAssetPath(personPagePath, person.personId, meta.mainImage))}" alt="${escapeAttribute(displayName)}" style="height:200px;width:auto;max-width:100%;object-fit:contain;display:block;" />`
@@ -704,7 +750,7 @@ function renderPersonPage(
 
   const photoCards = person.photos
     .map((photo) => {
-      const thumbSource = relativeAssetPath(personPagePath, photo.imageId, photo.thumbFile);
+      const thumbSource = relativeAssetPath(personPagePath, photo.imageId, photo.photoThumbFile);
       return `
         <a class="photo-strip-item" href="${escapeAttribute(path.posix.join("..", "photos", photo.photoPageFile))}">
           <img src="${escapeAttribute(thumbSource)}" alt="${escapeAttribute(photo.title ?? photo.imageId)} thumbnail" title="${escapeAttribute(photo.title ?? photo.imageId)}" />
@@ -1042,17 +1088,20 @@ function findBaseImageFile(fileNames: string[], imageId: string): string {
 
   for (const extension of preferredExtensions) {
     const candidate = `${imageId}${extension}`;
-    if (fileNames.includes(candidate)) {
-      return candidate;
-    }
+    const match = fileNames.find(
+      (fileName) => fileName === candidate || fileName.endsWith(`/${candidate}`),
+    );
+    if (match) return match;
   }
 
-  const fallback = fileNames.find(
-    (fileName) =>
-      fileName.startsWith(`${imageId}.`) &&
-      !fileName.includes("_collage") &&
-      !fileName.endsWith(".xmp"),
-  );
+  const fallback = fileNames.find((fileName) => {
+    const baseName = path.posix.basename(fileName);
+    return (
+      baseName.startsWith(`${imageId}.`) &&
+      !baseName.includes("_collage") &&
+      !baseName.endsWith(".xmp")
+    );
+  });
 
   if (fallback === undefined) {
     throw new Error(`Missing base image file for ${imageId}`);
@@ -1066,14 +1115,16 @@ function findPhotoThumbnailFile(fileNames: string[], imageId: string): string {
 
   for (const extension of preferredExtensions) {
     const candidate = `${imageId}_tn${extension}`;
-    if (fileNames.includes(candidate)) {
-      return candidate;
-    }
+    const match = fileNames.find(
+      (fileName) => fileName === candidate || fileName.endsWith(`/${candidate}`),
+    );
+    if (match) return match;
   }
 
-  const fallback = fileNames.find(
-    (fileName) => fileName.startsWith(`${imageId}_tn.`) && !fileName.includes("_collage"),
-  );
+  const fallback = fileNames.find((fileName) => {
+    const baseName = path.posix.basename(fileName);
+    return baseName.startsWith(`${imageId}_tn.`) && !baseName.includes("_collage");
+  });
 
   if (fallback === undefined) {
     throw new Error(`Missing photo thumbnail file for ${imageId}`);
@@ -1082,22 +1133,84 @@ function findPhotoThumbnailFile(fileNames: string[], imageId: string): string {
   return fallback;
 }
 
+async function findCollageDataPath(
+  sourceDir: string,
+  directoryName: string,
+): Promise<string | null> {
+  const direct = path.join(sourceDir, `${directoryName}_collage_data.json`);
+  try {
+    await stat(direct);
+    return direct;
+  } catch {
+    // Continue searching child folders.
+  }
+
+  const entries = await readdir(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const child = path.join(sourceDir, entry.name);
+    const nestedEntries = await readdir(child, { withFileTypes: true });
+    const match = nestedEntries.find(
+      (nestedEntry) =>
+        nestedEntry.isFile() && nestedEntry.name === `${directoryName}_collage_data.json`,
+    );
+    if (match) return path.join(child, match.name);
+  }
+
+  return null;
+}
+
+async function listSourceFileNames(sourceDir: string): Promise<string[]> {
+  const fileNames: string[] = [];
+
+  async function visit(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile()) {
+        fileNames.push(
+          path.relative(sourceDir, path.join(directory, entry.name)).split(path.sep).join("/"),
+        );
+      }
+      if (entry.isDirectory()) await visit(path.join(directory, entry.name));
+    }
+  }
+
+  await visit(sourceDir);
+  return fileNames;
+}
+
 function relativeAssetPath(pagePath: string, imageId: string, fileName: string): string {
   const normalizedFileName = fileName
     .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/^\/+/, "");
   const imagePrefix = `${imageId}/`;
-  const imageRelativeFileName = normalizedFileName.startsWith(imagePrefix)
-    ? normalizedFileName.slice(imagePrefix.length)
-    : normalizedFileName;
+
+  let assetRelativeParts: string[];
+  const collageAssetsMarker = "/collage_assets/";
+  const collageAssetsIndex = normalizedFileName.indexOf(collageAssetsMarker);
+
+  if (normalizedFileName.startsWith(imagePrefix)) {
+    assetRelativeParts = [imageId, normalizedFileName.slice(imagePrefix.length)];
+  } else if (normalizedFileName.startsWith("collage_assets/")) {
+    assetRelativeParts = [imageId, normalizedFileName];
+  } else if (collageAssetsIndex >= 0) {
+    assetRelativeParts = [
+      imageId,
+      `collage_assets/${normalizedFileName.slice(collageAssetsIndex + collageAssetsMarker.length)}`,
+    ];
+  } else if (normalizedFileName.includes(`/${imageId}/`)) {
+    assetRelativeParts = [imageId, normalizedFileName.split(`/${imageId}/`)[1]];
+  } else {
+    assetRelativeParts = [imageId, normalizedFileName];
+  }
+
   const assetPath = path.join(
     path.dirname(pagePath),
     "..",
     "assets",
     "photos",
-    imageId,
-    imageRelativeFileName,
+    ...assetRelativeParts,
   );
   return path.relative(path.dirname(pagePath), assetPath).split(path.sep).join("/");
 }
@@ -1138,6 +1251,14 @@ function escapeHtml(value: string): string {
 
 function escapeAttribute(value: string): string {
   return escapeHtml(value);
+}
+
+function resolvePersonMeta(
+  lookup: Map<string, PersonLookupEntry>,
+  personId: string,
+): PersonLookupEntry | undefined {
+  const canonicalId = personId.split("_")[0].trim();
+  return lookup.get(personId) ?? lookup.get(canonicalId);
 }
 
 main();

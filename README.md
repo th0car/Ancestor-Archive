@@ -11,7 +11,9 @@ Ancestor-Archive is a static site generator for genealogy photo archives. It sca
 
 ## Input layout
 
-By default, the generator reads from `photos/` in the current working directory and expects this structure:
+By default, the generator reads exported photos from `Ancestor-Archive-Data/export-data/` and person metadata from `Ancestor-Archive-Data/persons/`. The repository `photos/` path is optional and may be a symlink to the exported-photo root.
+
+It expects this structure:
 
 ```text
 photos/
@@ -44,18 +46,75 @@ Example:
 }
 ```
 
-## People
+## People data and rendering
 
-The person list is generated automatically from the `personId` values found in your collage metadata. For now, that means each person page is labeled by `personId` only.
-
-Example collage entry:
+The collage metadata defines which people appear on each photo:
 
 ```json
 {
-  "personId": "TM0002_axel-jonsson-1904",
-  "thumbFile": "00003/collage_assets/00003_tn_01__TM0002_axel-jonsson-1904.png"
+  "personId": "TM0009_anna-josefina-gustavsson-1888",
+  "thumbFile": "export-data/00002/collage_assets/00002_tn_03__TM0009_anna-josefina-gustavsson-1888.jpg"
 }
 ```
+
+The generator extracts the canonical ID, `TM0009`, and looks up the matching entry in the external prefix file:
+
+```text
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-TM.json
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-TF.json
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-NM.json
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-NF.json
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-EX.json
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/persons-CU.json
+```
+
+A person entry can contain GEDCOM data, WikiTree data, and the calculated display name:
+
+```json
+{
+  "TM0009_anna-josefina-gustavsson-1888": {
+    "fullName": "Anna Josefina Gustavsson",
+    "yearOfBirth": 1888,
+    "placeOfBirth": "Abbetorp, Bäckebo, Kalmar län, Sverige",
+    "wikitreeId": "Gustafsson-1388",
+    "mainImage": "",
+    "gedcomId": "I28976364",
+    "wt_preferred_name": "Anna",
+    "wt_proper_name": "Anna",
+    "wt_middle_name": "",
+    "wt_other_nicknames": "",
+    "wt_last_name": "Gustafsson",
+    "wt_current_name": "Gefvert",
+    "calc_display_name": "Anna (Gustafsson) Gefvert"
+  }
+}
+```
+
+The site uses `calc_display_name` as the primary name. If it is missing, it falls back to `fullName`, then the canonical or full collage person ID.
+
+The display name is calculated from WikiTree/GEDCOM fields:
+
+1. Use `wt_preferred_name` if present; otherwise use `wt_proper_name`; otherwise use `fullName`.
+2. If `wt_current_name` exists, append `wt_last_name` in parentheses when it differs or is present, then append `wt_current_name`. If they are identical, render the name once without parentheses.
+3. If no current name exists, append `wt_last_name` when present.
+
+Example result:
+
+```text
+wt_preferred_name: Anna
+wt_last_name: Gustafsson
+wt_current_name: Gefvert
+calc_display_name: Anna (Gustafsson) Gefvert
+```
+
+The person data controls generated text and metadata:
+
+- Person list labels and detail-page headings use `calc_display_name`.
+- `yearOfBirth` renders as the birth year.
+- `placeOfBirth` renders as the place of birth.
+- `wikitreeId` renders a WikiTree profile link.
+- `mainImage` renders a portrait on a person detail page when it is present.
+- Collage metadata determines where the person is shown and supplies the person-thumbnail and whole-photo thumbnails.
 
 ## Build and run
 
@@ -85,7 +144,8 @@ node dist/index.js --photos ./photos --out ./site
 
 ### Command-line options
 
-- `--photos <dir>`: source archive root, default `./photos`
+- `--photos <dir>`: exported photo root, default `/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/export-data`
+- `--personsDir <dir>`: person JSON root, default `/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons`
 - `--out <dir>`: output directory, default `./site`
 
 ## Development
@@ -117,33 +177,116 @@ npm run format
 ## Notes
 
 - The site is intentionally minimal and does not use client-side JavaScript.
-- Unknown `personId` values are not special at this stage because the person list is derived directly from the photo metadata itself.
+- Person pages are derived from canonical IDs found in collage metadata and enriched from person JSON.
+- If a collage person ID has no matching person JSON entry, the ID remains available as a fallback label.
 - The generator preserves the archive assets in the output so the result stays portable.
 
-## External SOURCE folder (recommended)
+## Archive SOURCE folder
 
-This project treats your archival data as immutable source material. Keep a single copy of person metadata and images in an external SOURCE folder (for example `/home/thomas/Documents/ancestor-archive`) and point the generator at that folder rather than checking the data into the repository.
-
-Recommended layout (external folder):
+The default source paths point to the SATA archive:
 
 ```text
-/home/thomas/Documents/ancestor-archive/
-  photos/
-    <image folders and thumbnails>
-    persons/
-      persons.json
-      <person-main-images>
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/export-data/
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/
 ```
 
-Run the generator pointing to the external folder (this command uses the `photos` symlink in the repo but reads the real external path):
+Run the generator without source arguments:
 
 ```bash
-# preferred: point to the external `photos/persons` folder
-node dist/index.js --photos photos --out site --personsDir /home/thomas/Documents/ancestor-archive/photos/persons
+npm run build
+npm start
 ```
 
-Notes:
+The paths can be overridden with environment variables or CLI arguments:
 
-- The repository may contain a symlink `photos -> /home/thomas/Documents/ancestor-archive/photos`; git will track the symlink itself but not the external files.
-- `photos/persons/persons.json` is ignored by the repository (see `.gitignore`) so your local `persons.json` will not be committed.
-- The generator will only read from the external folder; it will never modify or delete files under your SOURCE folder.
+```bash
+ANCESTOR_ARCHIVE_EXPORT_DIR=/other/export-data \
+ANCESTOR_ARCHIVE_PERSONS_DIR=/other/persons \
+npm start
+
+node dist/index.js \
+  --photos /other/export-data \
+  --personsDir /other/persons \
+  --out site
+```
+
+Photo directories may be top-level or nested, and collage metadata may be beside the images or inside `collage_assets/`, for example:
+
+```text
+export-data/00003/00003_collage_data.json
+export-data/00002/collage_assets/00002_collage_data.json
+```
+
+Collage thumbnails may use `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, or `.avif` filenames.
+
+## WikiTree person update
+
+Update one person from the external persons data folder:
+
+```bash
+npm run wikitree:update -- TM0009
+```
+
+An optional persons directory can be supplied:
+
+```bash
+npm run wikitree:update -- TM0009 /media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons
+```
+
+The script retrieves the WikiTree profile identified by `wikitreeId` and adds these attributes only when absent:
+
+```json
+{
+  "wt_preferred_name": "Anna",
+  "wt_proper_name": "Anna",
+  "wt_middle_name": "Josefina",
+  "wt_other_nicknames": "",
+  "wt_last_name": "Gustafsson",
+  "wt_current_name": "Gefvert",
+  "calc_display_name": "Anna (Gustafsson) Gefvert"
+}
+```
+
+Calculate `calc_display_name` for every person without an API lookup:
+
+```bash
+npm run wikitree:update -- --all
+```
+
+Direct execution is also supported:
+
+```bash
+./src/wikitree-update.ts TM0009
+./src/wikitree-update.ts --Gustafsson-2021
+./src/wikitree-update.ts --all
+```
+
+## Metadata resolution
+
+The generator resolves person metadata in two stages:
+
+1. **Photo-to-person mapping**: Collage metadata links photos to `personId` values.
+2. **Person metadata enrichment**: External JSON files provide names, birth details, WikiTree IDs, and portraits.
+
+Not every `personId` will have enriched metadata. The person list includes all IDs found in the photo metadata. Enrichment adds details for known individuals.
+
+### Unresolved IDs
+
+`personId` values not found in the external person data remain unresolved. The person list will show these IDs without additional metadata.
+
+The person JSON files are under:
+
+```text
+/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/
+```
+
+Prefix files:
+
+```text
+persons-TM.json
+persons-TF.json
+persons-NM.json
+persons-NF.json
+persons-EX.json
+persons-CU.json
+```

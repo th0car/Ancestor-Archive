@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Structured Photo and Document archive for Genealogy projects",
   "main": "dist/index.js",
+  "bin": {
+    "wikitree-update": "src/wikitree-update.ts"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsc --watch -p tsconfig.json",
@@ -12,7 +15,8 @@
     "format:check": "prettier --check .",
     "prepare": "husky",
     "start": "node dist/index.js",
-    "test": "echo \"No tests specified\""
+    "test": "node --test tests/*.test.ts",
+    "wikitree:update": "npm run build && node dist/wikitree-update.js"
   },
   "author": "",
   "license": "ISC",

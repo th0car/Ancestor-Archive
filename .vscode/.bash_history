@@ -1,0 +1,26 @@
+./src/wikitree-update.ts --Gustafsson-2021
+./src/wikitree-update.ts --Gustafsson-2021
+nix-shell
+npm run build
+npm run build
+npm start
+./src/wikitree-update.ts --TM0003
+./src/wikitree-update.ts --Gefvert-45
+./src/wikitree-update.ts --Gefvert-45
+./src/wikitree-update.ts --Gefvert-45
+./src/wikitree-update.ts --Jonsson-7617
+npm start
+./src/wikitree-update.ts --Gefvert-45
+npm start
+npm start
+./src/wikitree-update.ts --Gefvert-45
+npm start
+npm start
+npm start
+./src/wikitree-update.ts --Gefvert-45
+node -e "const fs=require('fs');const d='/home/thomas/Documents/ancestor-archive/photos/persons';for(const f of fs.readdirSync(d).sort()){if(f.endsWith('.json'))console.log(f,Object.keys(JSON.parse(fs.readFileSync(d+'/'+f,'utf8'))).length)}"
+for f in /tmp/persons-{TM,TF,CU,EX,NM,NF}.json; do [[ -f "$f" ]] && echo "$(basename "$f"): $(grep -c '^  \"' "$f") entries"; done
+node - <<'JS'
+const fs=require('fs'); const d='/home/thomas/Documents/ancestor-archive/photos/persons'; for(const f of fs.readdirSync(d).sort()){if(f.endsWith('.json')){const o=JSON.parse(fs.readFileSync(d+'/'+f,'utf8'));console.log(f,Object.keys(o).length)}}
+JS
+
