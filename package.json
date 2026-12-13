@@ -15,6 +15,7 @@
     "format:check": "prettier --check .",
     "prepare": "husky",
     "start": "node dist/index.js",
+    "gui": "npm run build && node dist/gui/index.js",
     "collage": "node dist/collage/index.js",
     "metadata:copy-to-tif": "./scripts/metadata-copy-to-tif",
     "metadata:delete-face-regions": "./scripts/delete-face-region-metadata",

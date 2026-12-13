@@ -174,6 +174,48 @@ Build both the site generator and collage command:
 npm run build
 ```
 
+### Local web interface
+
+Start the local photo-management interface:
+
+```bash
+nix-shell --run 'npm run gui'
+```
+
+Open `http://127.0.0.1:4317/` in a browser on the same computer. Use
+`npm run gui -- --port 4318` inside the Nix shell to choose another port.
+The server listens only on the local loopback interface; it is not intended
+for network access. Stop it with Ctrl+C.
+
+The interface uses the same [config.json](config.json) and environment overrides
+as the command-line tools. It lists supported images recursively under
+`paths.photos`, previews them where supported, and displays their metadata and
+face-region tags. Symbolic-link directories are not traversed; image links
+resolving outside the configured photo directory cannot be opened. PSD previews
+and some camera-raw or HEIF previews may be unavailable, but PSD conversion
+remains available.
+
+For a selected photo, buttons create a collage export, copy matching JPG
+metadata to TIFFs in its folder, convert PSD to TIFF, or delete face-region
+metadata from the selected JPG/TIFF. Collage export requires the image basename
+to match its parent folder name, as expected by site generation. Choose the
+coordinate system used by your face tags. The page also offers site generation,
+bulk display-name calculation, person creation/editing and individual WikiTree
+updates. Person forms preserve fields they do not edit; saving recalculates the
+display name. Metadata and face tags are displayed but cannot be edited in the
+interface.
+
+After generating the site, **Open generated archive in Firefox** opens its configured
+`index.html` in a new Firefox window. Firefox must be available on `PATH` when
+starting the GUI.
+
+**Make backups before using modifying operations.** Buttons ask for confirmation,
+but do not create backups. Site generation deletes and rebuilds the configured
+site directory; the image scripts can modify or overwrite source files. Person
+forms detect changes to a person file since it was loaded and require a refresh
+before saving. Person files that are symbolic links cannot be edited via the
+form. Operation results and errors appear in the activity panel.
+
 Generate the site with the default paths:
 
 ```bash
@@ -377,6 +419,11 @@ The script retrieves the WikiTree profile identified by `wikitreeId` and adds th
 }
 ```
 
+WikiTree requests identify this application using `appId=AncestorArchive`.
+WikiTree may still rate-limit requests. If it returns HTTP 429, wait before
+retrying; any `Retry-After` value supplied by WikiTree is shown in the error.
+The person file is not changed when the lookup fails.
+
 Calculate `calc_display_name` for every person without an API lookup:
 
 ```bash
@@ -399,6 +446,7 @@ Direct execution is also supported:
 - [src/site-generator/](src/site-generator/): photo scanning, person lookup, asset copying and site rendering.
 - [src/persons/](src/persons/): person-file access, display names and WikiTree updates.
 - [src/collage/](src/collage/): metadata, face geometry, rendering and export.
+- [src/gui/](src/gui/): local web interface, archive browsing and operation endpoints.
 - [scripts/](scripts/): image helper commands and shared shell helpers.
 
 ## Metadata resolution

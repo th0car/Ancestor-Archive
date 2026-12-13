@@ -3,6 +3,7 @@ import type { PersonEntry, WikiTreeProfile } from "./types.ts";
 
 export async function fetchWikiTreeProfile(wikiTreeId: string): Promise<WikiTreeProfile> {
   const url = new URL("https://api.wikitree.com/api.php");
+  url.searchParams.set("appId", "AncestorArchive");
   url.searchParams.set("action", "getPerson");
   url.searchParams.set("key", wikiTreeId);
   url.searchParams.set(
@@ -11,6 +12,13 @@ export async function fetchWikiTreeProfile(wikiTreeId: string): Promise<WikiTree
   );
   url.searchParams.set("resolveRedirect", "1");
   const response = await fetch(url);
+  if (response.status === 429) {
+    const retryAfter = response.headers.get("retry-after");
+    const wait = retryAfter && /^\d+$/u.test(retryAfter) ? `${retryAfter} seconds` : retryAfter;
+    throw new Error(
+      `WikiTree rate-limited the request (HTTP 429). Wait and try again.${wait ? ` Retry-After: ${wait}.` : ""}`,
+    );
+  }
   if (!response.ok) throw new Error(`WikiTree API returned HTTP ${response.status}`);
   const parsed: unknown = await response.json();
   if (

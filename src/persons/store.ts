@@ -19,6 +19,10 @@ async function readPersonFile(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not read ${filePath}: ${message}`);
   }
+  return parsePersonFile(raw, filePath);
+}
+
+export function parsePersonFile(raw: string, filePath: string): Record<string, PersonEntry> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

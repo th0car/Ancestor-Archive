@@ -59,6 +59,23 @@ test("WikiTree rejects invalid response fields", async (t) => {
   assert.equal((await fetchWikiTreeProfile("Test-1")).FirstName, null);
 });
 
+test("WikiTree requests identify the app and report rate limits without retrying", async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  let requests = 0;
+  globalThis.fetch = async (input) => {
+    requests++;
+    const url = new URL(input.toString());
+    assert.equal(url.searchParams.get("appId"), "AncestorArchive");
+    assert.equal(url.searchParams.get("key"), "Test-1");
+    return new Response(null, { status: 429, headers: { "Retry-After": "120" } });
+  };
+  await assert.rejects(fetchWikiTreeProfile("Test-1"), /rate-limited.*HTTP 429.*Retry-After: 120/u);
+  assert.equal(requests, 1);
+});
+
 test("person and WikiTree ID commands update the same record without replacing existing fields", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ancestor-wikitree-"));
   t.after(() => rm(root, { force: true, recursive: true }));

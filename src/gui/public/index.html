@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="archive-token" content="__GUI_TOKEN__" />
+    <title>Ancestor Archive</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">LOCAL WORKSPACE</p>
+        <h1>Ancestor Archive</h1>
+      </div>
+      <p class="topbar-note">Your photos, people and archive tools in one place.</p>
+    </header>
+    <main>
+      <section class="workspace" aria-label="Photo workspace">
+        <aside class="panel photo-list">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">COLLECTION</p>
+              <h2>Photos</h2>
+            </div>
+            <button id="refresh-photos" class="quiet" type="button">Refresh</button>
+          </div>
+          <label for="photo-search">Filter photos</label>
+          <input id="photo-search" type="search" placeholder="Search by name or folder" />
+          <p id="photo-count" class="muted" aria-live="polite"></p>
+          <ul id="photo-list" class="select-list"></ul>
+        </aside>
+        <section class="panel photo-detail">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">SELECTED PHOTO</p>
+              <h2 id="photo-title">Choose a photo</h2>
+            </div>
+          </div>
+          <p id="photo-hint" class="muted">
+            Select an image to inspect its metadata and face tags.
+          </p>
+          <div id="photo-content" hidden>
+            <div class="preview">
+              <img id="photo-preview" alt="Selected photo preview" />
+              <p id="preview-error" hidden>
+                Preview unavailable for this format. Metadata and supported actions remain
+                available.
+              </p>
+            </div>
+            <div class="photo-controls">
+              <label for="coordinates">Face coordinates</label>
+              <select id="coordinates">
+                <option value="standard">Standard / XnView (top-left)</option>
+                <option value="digikam">digiKam (bottom-right)</option>
+              </select>
+              <div class="button-row">
+                <button type="button" data-action="collage">Create collage export</button>
+                <button type="button" class="secondary" data-action="copy-metadata">
+                  Copy JPG metadata to TIFF
+                </button>
+                <button type="button" class="secondary" data-action="convert-psd">
+                  Convert PSD to TIFF
+                </button>
+                <button type="button" class="danger" data-action="delete-faces">
+                  Delete face tags
+                </button>
+              </div>
+              <p class="muted">Operations may overwrite files. They do not create backups.</p>
+            </div>
+            <section class="metadata-block">
+              <h3>Face tags</h3>
+              <pre id="faces">Loading…</pre>
+              <details open>
+                <summary>All available metadata</summary>
+                <pre id="metadata">Loading…</pre>
+              </details>
+            </section>
+          </div>
+        </section>
+      </section>
+
+      <section class="panel archive-tools">
+        <div>
+          <p class="eyebrow">ARCHIVE</p>
+          <h2>Archive operations</h2>
+          <p class="muted">
+            Site generation replaces the configured site directory. Bulk name updates modify person
+            files.
+          </p>
+        </div>
+        <div class="button-row">
+          <a id="open-site" href="__ARCHIVE_INDEX_URL__">Open generated archive in Firefox</a>
+          <button type="button" data-action="site">Generate site</button>
+          <button type="button" class="secondary" data-action="update-all">
+            Recalculate all display names
+          </button>
+        </div>
+      </section>
+
+      <section class="panel people-section">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">PEOPLE DATA</p>
+            <h2>People</h2>
+          </div>
+          <div class="button-row">
+            <button id="refresh-people" class="quiet" type="button">Refresh</button>
+            <button id="new-person" type="button">Add person</button>
+          </div>
+        </div>
+        <p id="people-warning" class="warning" hidden></p>
+        <div class="people-layout">
+          <div>
+            <label for="people-search">Filter people</label>
+            <input id="people-search" type="search" placeholder="Search by ID or name" />
+            <ul id="people-list" class="select-list people-list"></ul>
+          </div>
+          <form id="person-form" hidden>
+            <h3 id="person-heading">Edit person</h3>
+            <p class="muted">
+              Other fields in the person record are preserved. Save recalculates the display name.
+            </p>
+            <div class="form-grid">
+              <label>Person key <input name="key" required placeholder="TM0001_name" /></label>
+              <label>Full name <input name="fullName" /></label>
+              <label>Year of birth <input name="yearOfBirth" inputmode="numeric" /></label>
+              <label>Place of birth <input name="placeOfBirth" /></label>
+              <label>WikiTree ID <input name="wikitreeId" /></label>
+              <label>GEDCOM ID <input name="gedcomId" /></label>
+              <label>Main image filename <input name="mainImage" /></label>
+              <label>Preferred name <input name="wt_preferred_name" /></label>
+              <label>Proper name <input name="wt_proper_name" /></label>
+              <label>Middle name <input name="wt_middle_name" /></label>
+              <label>Other nicknames <input name="wt_other_nicknames" /></label>
+              <label>Birth surname <input name="wt_last_name" /></label>
+              <label>Current surname <input name="wt_current_name" /></label>
+            </div>
+            <div class="button-row">
+              <button type="submit">Save person</button>
+              <button id="update-person" class="secondary" type="button">
+                Update from WikiTree
+              </button>
+            </div>
+          </form>
+          <p id="person-hint" class="muted">Select a person or add a new one.</p>
+        </div>
+      </section>
+
+      <section class="panel output-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">ACTIVITY</p>
+            <h2>Operation output</h2>
+          </div>
+        </div>
+        <p id="status" role="status" aria-live="polite">Ready.</p>
+        <pre id="output">No operation has been run.</pre>
+      </section>
+    </main>
+  </body>
+</html>

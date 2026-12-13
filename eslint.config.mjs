@@ -10,6 +10,10 @@ export default [
   },
   js.configs.recommended,
   {
+    files: ["src/gui/public/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parser: tsParser,
