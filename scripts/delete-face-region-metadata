@@ -54,10 +54,8 @@ echo "Deleting face region metadata from: $image"
 # Remove known face-region metadata groups used by common tools.
 if ! exiftool -overwrite_original -P \
   -XMP-mwg-rs:RegionInfo= \
-  -XMP-mwg-rs:Regions= \
+  -XMP-MP:RegionInfoMP= \
   -RegionInfo= \
-  -MPRegion2= \
-  -MWG:RegionInfo= \
   -XMP-iptcExt:PersonInImage= \
   "$image" >/dev/null; then
   echo "ERROR: Failed to write metadata changes." >&2
@@ -68,10 +66,8 @@ failed=0
 
 for tag in \
   "XMP-mwg-rs:RegionInfo" \
-  "XMP-mwg-rs:Regions" \
+  "XMP-MP:RegionInfoMP" \
   "RegionInfo" \
-  "MPRegion2" \
-  "MWG:RegionInfo" \
   "XMP-iptcExt:PersonInImage"; do
   value="$(read_metadata_tag "$image" "$tag")" || exit 1
   if [[ -n "$value" ]]; then

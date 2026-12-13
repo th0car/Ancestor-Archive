@@ -277,6 +277,43 @@ summary {
 .output-panel pre {
   margin-bottom: 0;
 }
+dialog {
+  width: min(680px, calc(100% - 2rem));
+  max-height: min(85vh, 800px);
+  border: 1px solid #dfe6e0;
+  border-radius: 12px;
+  padding: 1.4rem;
+  color: #23332f;
+  box-shadow: 0 12px 40px #172a2250;
+}
+dialog::backdrop {
+  background: #172a2299;
+}
+.dialog-photo {
+  margin: 0.6rem 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+.face-tag-review {
+  margin: 1rem 0;
+}
+.face-tag-group {
+  border-top: 1px solid #dfe6e0;
+  padding: 0.8rem 0;
+}
+.face-tag-group h3 {
+  margin-bottom: 0.35rem;
+}
+.face-tag-group p {
+  margin: 0.35rem 0;
+  overflow-wrap: anywhere;
+}
+.face-tag-group summary {
+  font-size: 0.84rem;
+}
+.dialog-actions {
+  justify-content: flex-end;
+}
 [hidden] {
   display: none !important;
 }

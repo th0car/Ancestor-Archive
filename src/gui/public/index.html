@@ -159,5 +159,20 @@
         <pre id="output">No operation has been run.</pre>
       </section>
     </main>
+    <dialog id="delete-faces-dialog" aria-labelledby="delete-faces-title">
+      <h2 id="delete-faces-title">Review face tags before deletion</h2>
+      <p id="delete-faces-photo" class="dialog-photo"></p>
+      <p class="muted">
+        Confirming removes supported face regions and IPTC person names from this image, including
+        non-face regions in those metadata blocks. No backup is created.
+      </p>
+      <div id="delete-faces-review" class="face-tag-review" aria-live="polite"></div>
+      <form method="dialog" class="button-row dialog-actions">
+        <button type="submit" class="secondary" value="cancel" autofocus>Cancel</button>
+        <button id="confirm-delete-faces" type="submit" class="danger" value="delete" disabled>
+          Confirm deletion
+        </button>
+      </form>
+    </dialog>
   </body>
 </html>

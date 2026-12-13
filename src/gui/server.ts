@@ -15,6 +15,7 @@ import {
   photoPath,
   previewPhoto,
   readPhotoMetadata,
+  reviewPhotoFaceTags,
 } from "./photos";
 
 const exec = promisify(execFile);
@@ -151,6 +152,18 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
         if (![".jpg", ".jpeg", ".tif", ".tiff"].includes(ext)) {
           throw new Error("Face metadata deletion supports JPG and TIFF");
         }
+        if (typeof request.faceTagRevision !== "string") {
+          throw new Error("Review the current face tags before deleting them");
+        }
+        const review = await reviewPhotoFaceTags(file);
+        if (review.revision !== request.faceTagRevision) {
+          throw new Error(
+            "Face metadata changed since it was reviewed. Review it again before deleting.",
+          );
+        }
+        if (!review.groups.some((group) => group.removed)) {
+          throw new Error("No removable face-region or person-name metadata was found");
+        }
         command = path.join(projectRoot, "scripts", "delete-face-region-metadata");
         args = [file];
       } else if (action === "convert-psd") {
@@ -213,6 +226,12 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
         } else if (url.pathname === "/api/photo") {
           const file = await photoPath(config.paths.photos, url.searchParams.get("path"));
           sendJson(200, { metadata: await readPhotoMetadata(file) });
+        } else if (url.pathname === "/api/face-tags") {
+          const file = await photoPath(config.paths.photos, url.searchParams.get("path"));
+          if (![".jpg", ".jpeg", ".tif", ".tiff"].includes(path.extname(file).toLowerCase())) {
+            throw new Error("Face metadata deletion supports JPG and TIFF");
+          }
+          sendJson(200, await reviewPhotoFaceTags(file));
         } else if (url.pathname === "/api/preview") {
           const file = await photoPath(config.paths.photos, url.searchParams.get("path"));
           const preview = await previewPhoto(file);

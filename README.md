@@ -216,6 +216,12 @@ forms detect changes to a person file since it was loaded and require a refresh
 before saving. Person files that are symbolic links cannot be edited via the
 form. Operation results and errors appear in the activity panel.
 
+Before deleting face tags, the GUI rereads the image and shows the detected
+metadata formats and names. Cancel is selected by default. It removes MWG and
+Microsoft Photo regions and IPTC `PersonInImage` names; the dialog identifies
+other detected fields that the deletion command does not remove. If the image
+changes after review, review it again before deleting.
+
 Generate the site with the default paths:
 
 ```bash
@@ -310,6 +316,8 @@ Build first (`npm run build`) to use IDs. Existing explicit path forms also work
 
 The first two commands require `exiftool`; the third requires ImageMagick 7
 `magick`. They modify or overwrite destination files without making backups.
+Face deletion removes whole MWG and Microsoft region blocks (including any
+non-face regions in those blocks) and IPTC `PersonInImage` names.
 Work on copies if the originals must be preserved. Metadata verification errors
 cause the commands to fail rather than report success.
 

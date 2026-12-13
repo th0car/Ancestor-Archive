@@ -1,7 +1,9 @@
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { ExifTool } from "exiftool-vendored";
 import sharp from "sharp";
+import { reviewFaceTags } from "./face-tags";
 
 const imageExtensions = new Set([
   ".jpg",
@@ -80,7 +82,7 @@ export async function checkPhotoDestination(root: string, file: string): Promise
 export async function readPhotoMetadata(file: string): Promise<unknown> {
   const tool = new ExifTool();
   try {
-    const metadata = await tool.readRaw(file, { readArgs: ["-G1", "-a", "-struct"] });
+    const metadata = await tool.readRaw(file, { readArgs: ["-G1:4", "-a", "-struct"] });
     const groupedError = "ExifTool:Error" in metadata ? metadata["ExifTool:Error"] : undefined;
     const errors = [
       ...(metadata.errors ?? []),
@@ -88,13 +90,35 @@ export async function readPhotoMetadata(file: string): Promise<unknown> {
     ];
     if (errors.length) throw new Error(`Could not read image metadata: ${errors.join("; ")}`);
     const mimeType = "File:MIMEType" in metadata ? metadata["File:MIMEType"] : undefined;
-    if (typeof mimeType === "string" && !mimeType.startsWith("image/")) {
+    if (
+      typeof mimeType === "string" &&
+      !mimeType.startsWith("image/") &&
+      mimeType !== "application/vnd.adobe.photoshop"
+    ) {
       throw new Error(`Not an image: ${mimeType}`);
     }
     return metadata;
   } finally {
     await tool.end();
   }
+}
+
+export async function reviewPhotoFaceTags(
+  file: string,
+): Promise<ReturnType<typeof reviewFaceTags>> {
+  async function fileRevision(): Promise<string> {
+    const info = await stat(file, { bigint: true });
+    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  }
+  const before = await fileRevision();
+  const review = reviewFaceTags(await readPhotoMetadata(file));
+  const after = await fileRevision();
+  if (before !== after) throw new Error("Image changed while reading face metadata. Try again.");
+  return {
+    groups: review.groups,
+    warnings: review.warnings,
+    revision: createHash("sha256").update(`${after}:${review.revision}`).digest("hex"),
+  };
 }
 
 export async function previewPhoto(file: string): Promise<Buffer> {

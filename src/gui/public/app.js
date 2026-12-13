@@ -105,7 +105,7 @@ async function loadPhotos() {
   updateButtons();
 }
 
-async function selectPhoto(photo) {
+async function selectPhoto(photo, { throwOnError = false } = {}) {
   state.photo = photo;
   renderPhotos();
   updateButtons();
@@ -132,6 +132,7 @@ async function selectPhoto(photo) {
     if (state.photo !== photo) return;
     $("#metadata").textContent = `Could not read metadata: ${error.message}`;
     $("#faces").textContent = "Face tags could not be read.";
+    if (throwOnError) throw error;
     status(error.message, true);
   }
 }
@@ -206,10 +207,7 @@ async function loadPeople() {
   updateButtons();
 }
 
-async function perform(data, confirmation) {
-  if (!window.confirm(confirmation)) return false;
-  state.busy = true;
-  updateButtons();
+async function runOperation(data) {
   status("Running…");
   $("#output").textContent = "Operation in progress. Please wait.";
   try {
@@ -219,7 +217,7 @@ async function perform(data, confirmation) {
     try {
       if (["collage", "copy-metadata", "delete-faces", "convert-psd"].includes(data.action)) {
         await loadPhotos();
-        if (state.photo) await selectPhoto(state.photo);
+        if (state.photo) await selectPhoto(state.photo, { throwOnError: true });
       }
       if (["update-all", "update-person"].includes(data.action)) await loadPeople();
     } catch (error) {
@@ -230,6 +228,94 @@ async function perform(data, confirmation) {
     $("#output").textContent = error.message;
     status("Operation failed. See output for details.", true);
     return false;
+  }
+}
+
+async function perform(data, confirmation) {
+  if (!window.confirm(confirmation)) return;
+  state.busy = true;
+  updateButtons();
+  try {
+    await runOperation(data);
+  } finally {
+    state.busy = false;
+    updateButtons();
+  }
+}
+
+function renderFaceTagReview(groups, warnings) {
+  const container = $("#delete-faces-review");
+  container.replaceChildren();
+  if (warnings.length) {
+    const warning = document.createElement("p");
+    warning.className = "warning";
+    warning.textContent = `ExifTool reported warnings; the review may be incomplete:\n${warnings.join("\n")}`;
+    container.append(warning);
+  }
+  if (!groups.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "No face-region or person-name metadata was found.";
+    container.append(empty);
+    return;
+  }
+  for (const group of groups) {
+    const section = document.createElement("section");
+    section.className = "face-tag-group";
+    const heading = document.createElement("h3");
+    heading.textContent = group.format;
+    const tag = document.createElement("p");
+    tag.className = "muted";
+    tag.textContent = `${group.tag} — ${group.removed ? "will be removed" : "not removed by this operation"}`;
+    const names = document.createElement("p");
+    names.textContent = group.names.length
+      ? `Names: ${group.names.join(", ")}`
+      : "No names found in this metadata.";
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Show full metadata";
+    const value = document.createElement("pre");
+    value.textContent = JSON.stringify(group.value, null, 2);
+    details.append(summary, value);
+    section.append(heading, tag, names, details);
+    container.append(section);
+  }
+}
+
+async function reviewAndDeleteFaces() {
+  if (!state.photo || state.busy) return;
+  const photo = state.photo;
+  const dialog = $("#delete-faces-dialog");
+  const review = $("#delete-faces-review");
+  const confirm = $("#confirm-delete-faces");
+  state.busy = true;
+  updateButtons();
+  $("#delete-faces-photo").textContent = photo;
+  review.textContent = "Reading current face metadata…";
+  confirm.disabled = true;
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  dialog.querySelector('button[value="cancel"]').focus();
+  const closed = new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+  });
+  try {
+    const result = await Promise.race([
+      api(`/api/face-tags?path=${encodeURIComponent(photo)}`),
+      closed.then(() => null),
+    ]);
+    if (!result) return;
+    renderFaceTagReview(result.groups, result.warnings);
+    confirm.disabled = !result.groups.some((group) => group.removed);
+    if ((await closed) === "delete") {
+      await runOperation({ action: "delete-faces", photo, faceTagRevision: result.revision });
+    }
+  } catch (error) {
+    if (dialog.open) {
+      review.textContent = `Could not read face metadata: ${error.message}`;
+      await closed;
+    }
+    status(error.message, true);
+    $("#output").textContent = error.message;
   } finally {
     state.busy = false;
     updateButtons();
@@ -241,8 +327,6 @@ const confirmations = {
     "Create a collage export? Existing export files for this photo may be overwritten. No backup is created.",
   "copy-metadata":
     "Copy metadata from all matching JPGs to TIFFs in this photo's folder? TIFF metadata will be modified. No backup is created.",
-  "delete-faces":
-    "Permanently remove face-region metadata from the selected image? No backup is created.",
   "convert-psd":
     "Convert the selected PSD to TIFF? An existing TIFF may be overwritten. No backup is created.",
   site: "Generate the archive site? The entire configured site output directory will be deleted and rebuilt. No backup is created.",
@@ -270,6 +354,10 @@ $("#open-site").addEventListener("click", async (event) => {
 document.querySelectorAll("[data-action]").forEach((button) => {
   button.addEventListener("click", () => {
     const action = button.dataset.action;
+    if (action === "delete-faces") {
+      void reviewAndDeleteFaces();
+      return;
+    }
     void perform(
       { action, photo: state.photo, coordinates: $("#coordinates").value },
       confirmations[action],

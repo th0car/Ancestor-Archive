@@ -40,6 +40,8 @@ test(
       "-XMP-dc:Title=GUI Test",
       "-XMP-xmpRights:Owner=Test Owner",
       "-XMP-mwg-rs:RegionInfo={AppliedToDimensions={W=400,H=300,Unit=pixel},RegionList=[{Name=TM0001_example,Type=Face,Area={X=0.5,Y=0.5,W=0.2,H=0.3,Unit=normalized}}]}",
+      "-XMP-MP:RegionInfoMP={Regions=[{PersonDisplayName=Microsoft Person,Rectangle=0.1 0.2 0.3 0.4}]}",
+      "-XMP-iptcExt:PersonInImage=IPTC Person",
       photo,
     ]);
     for (const prefix of ["TM", "TF", "NM", "NF", "EX", "CU"]) {
@@ -169,10 +171,29 @@ test(
     const preview = await fetch(`${base}/api/preview?path=00001%2F00001.jpg`);
     assert.equal(preview.status, 200);
     assert.equal((await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).width, 400);
+    const unreviewed = await post("/api/run", {
+      action: "delete-faces",
+      photo: "00001/00001.jpg",
+    });
+    assert.equal(unreviewed.status, 400);
+    assert.match((await unreviewed.json()).error, /Review the current face tags/u);
+    await sharp(photo).jpeg().toFile(path.join(photoDir, "clean.jpg"));
+    const cleanReview = await (await fetch(`${base}/api/face-tags?path=00001%2Fclean.jpg`)).json();
+    assert.deepEqual(cleanReview.groups, []);
+    const noTags = await post("/api/run", {
+      action: "delete-faces",
+      photo: "00001/clean.jpg",
+      faceTagRevision: cleanReview.revision,
+    });
+    assert.equal(noTags.status, 400);
+    assert.match((await noTags.json()).error, /No removable/u);
     assert.equal((await fetch(`${base}/api/photo?path=..%2Foutside.jpg`)).status, 400);
     await writeFile(path.join(photoDir, "broken.jpg"), "not an image");
     const broken = await fetch(`${base}/api/photo?path=00001%2Fbroken.jpg`);
     assert.equal(broken.status, 400);
+    await writeFile(path.join(photoDir, "broken.psd"), "not an image");
+    const brokenPsd = await fetch(`${base}/api/photo?path=00001%2Fbroken.psd`);
+    assert.equal(brokenPsd.status, 400);
     await writeFile(path.join(root, "outside.jpg"), "outside");
     await symlink(path.join(root, "outside.jpg"), path.join(photoDir, "linked.jpg"));
     const escaped = await fetch(`${base}/api/photo?path=00001%2Flinked.jpg`);
@@ -260,20 +281,59 @@ test(
       (await exec("exiftool", ["-j", "-struct", "-RegionInfo", tif])).stdout,
     );
     assert.equal(copied[0].RegionInfo.RegionList.length, 1);
-    const deleted = await post("/api/run", { action: "delete-faces", photo: "00001/00001.tif" });
+    const reviewUrl = `${base}/api/face-tags?path=00001%2F00001.tif`;
+    const reviewed = await (await fetch(reviewUrl)).json();
+    const groups = new Map(
+      reviewed.groups.map((group: { tag: string; names: string[] }) => [group.tag, group.names]),
+    );
+    assert.deepEqual(groups.get("XMP-mwg-rs:RegionInfo"), ["TM0001_example"]);
+    assert.deepEqual(groups.get("XMP-MP:RegionInfoMP"), ["Microsoft Person"]);
+    assert.deepEqual(groups.get("XMP-iptcExt:PersonInImage"), ["IPTC Person"]);
+    await exec("exiftool", ["-overwrite_original", "-XMP-iptcExt:PersonInImage=Changed", tif]);
+    const staleReview = await post("/api/run", {
+      action: "delete-faces",
+      photo: "00001/00001.tif",
+      faceTagRevision: reviewed.revision,
+    });
+    assert.equal(staleReview.status, 400);
+    assert.match((await staleReview.json()).error, /changed since it was reviewed/u);
+    const currentReview = await (await fetch(reviewUrl)).json();
+    const deleted = await post("/api/run", {
+      action: "delete-faces",
+      photo: "00001/00001.tif",
+      faceTagRevision: currentReview.revision,
+    });
     assert.equal(deleted.status, 200, JSON.stringify(await deleted.json()));
     const cleared = JSON.parse(
-      (await exec("exiftool", ["-j", "-struct", "-RegionInfo", tif])).stdout,
+      (
+        await exec("exiftool", [
+          "-j",
+          "-struct",
+          "-RegionInfo",
+          "-RegionInfoMP",
+          "-PersonInImage",
+          tif,
+        ])
+      ).stdout,
     );
     assert.equal(cleared[0].RegionInfo, undefined);
+    assert.equal(cleared[0].RegionInfoMP, undefined);
+    assert.equal(cleared[0].PersonInImage, undefined);
     const original = JSON.parse(
       (await exec("exiftool", ["-j", "-struct", "-RegionInfo", photo])).stdout,
     );
     assert.equal(original[0].RegionInfo.RegionList.length, 1);
     const psd = path.join(photoDir, "00001.psd");
     await exec("magick", [photo, psd]);
+    const psdResponse = await fetch(`${base}/api/photo?path=00001%2F00001.psd`);
+    assert.equal(psdResponse.status, 200);
+    assert.equal(
+      (await psdResponse.json()).metadata["File:MIMEType"],
+      "application/vnd.adobe.photoshop",
+    );
     const convert = await post("/api/run", { action: "convert-psd", photo: "00001/00001.psd" });
     assert.equal(convert.status, 200, JSON.stringify(await convert.json()));
+    assert.equal((await fetch(`${base}/api/photo?path=00001%2F00001.psd`)).status, 200);
     assert.equal(
       (await exec("magick", ["identify", "-format", "%w %h %m", tif])).stdout,
       "400 300 TIFF",
