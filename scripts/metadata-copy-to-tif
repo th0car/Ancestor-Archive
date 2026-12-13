@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+
+set -u
+
+usage() {
+  cat <<'EOF'
+Usage: metadata-copy-to-tif <folder> | --photo <id>
+
+Copies FacetagCollage-relevant metadata from matching JPG/JPEG files into TIF/TIFF files.
+Only files in the input folder root are processed (non-recursive).
+Matching is based on same directory + same basename.
+
+Example:
+  metadata-copy-to-tif /path/to/photos
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ "${1:-}" == "--photo" ]]; then
+  source "$(dirname -- "${BASH_SOURCE[0]}")/resolve-photo.sh"
+  root_dir="$(resolve_photo_input directory "$@")" || exit 2
+else
+  if [[ $# -ne 1 ]]; then
+    usage
+    exit 2
+  fi
+  root_dir="$1"
+fi
+
+if [[ ! -d "$root_dir" ]]; then
+  echo "ERROR: Not a directory: $root_dir" >&2
+  exit 2
+fi
+
+if ! command -v exiftool >/dev/null 2>&1; then
+  echo "ERROR: exiftool is required but was not found in PATH." >&2
+  exit 2
+fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/metadata-utils.sh"
+
+find_matching_jpg() {
+  local tif="$1"
+  local base="${tif%.*}"
+
+  local candidates=(
+    "$base.jpg"
+    "$base.jpeg"
+    "$base.JPG"
+    "$base.JPEG"
+    "$base.Jpg"
+    "$base.Jpeg"
+  )
+
+  local c
+  for c in "${candidates[@]}"; do
+    if [[ -f "$c" ]]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+verify_pair() {
+  local jpg="$1"
+  local tif="$2"
+  local ok=0
+
+  local src_title src_headline dst_title dst_headline
+  src_title="$(read_metadata_tag "$jpg" "XMP-dc:Title")" || return 1
+  src_headline="$(read_metadata_tag "$jpg" "XMP-photoshop:Headline")" || return 1
+  dst_title="$(read_metadata_tag "$tif" "XMP-dc:Title")" || return 1
+  dst_headline="$(read_metadata_tag "$tif" "XMP-photoshop:Headline")" || return 1
+
+  if [[ -n "$src_title" || -n "$src_headline" ]]; then
+    if [[ -z "$dst_title" && -z "$dst_headline" ]]; then
+      echo "  FAIL verify: title/headline missing in TIF"
+      ok=1
+    fi
+  fi
+
+  local src_owner src_source dst_owner dst_source
+  src_owner="$(read_metadata_tag "$jpg" "XMP-xmpRights:Owner")" || return 1
+  src_source="$(read_metadata_tag "$jpg" "XMP-photoshop:Source")" || return 1
+  dst_owner="$(read_metadata_tag "$tif" "XMP-xmpRights:Owner")" || return 1
+  dst_source="$(read_metadata_tag "$tif" "XMP-photoshop:Source")" || return 1
+
+  if [[ -n "$src_owner" || -n "$src_source" ]]; then
+    if [[ -z "$dst_owner" && -z "$dst_source" ]]; then
+      echo "  FAIL verify: owner/source missing in TIF"
+      ok=1
+    fi
+  fi
+
+  # Face tags used by FacetagCollage are typically stored in MWG RegionInfo.
+  local src_region dst_region
+  src_region="$(read_metadata_tag "$jpg" "XMP-mwg-rs:RegionInfo")" || return 1
+  dst_region="$(read_metadata_tag "$tif" "XMP-mwg-rs:RegionInfo")" || return 1
+  if [[ -n "$src_region" && -z "$dst_region" ]]; then
+    echo "  FAIL verify: RegionInfo present in JPG but missing in TIF"
+    ok=1
+  fi
+
+  # Optional-but-useful fields: if present in JPG, expect them in TIF.
+  local tags=(
+    "XMP-dc:Description"
+    "XMP-iptcCore:City"
+    "XMP-iptcCore:Location"
+    "XMP-iptcCore:CountryName"
+    "XMP-iptcCore:CreatorContactInfo"
+  )
+
+  local tag src_val dst_val
+  for tag in "${tags[@]}"; do
+    src_val="$(read_metadata_tag "$jpg" "$tag")" || return 1
+    if [[ -n "$src_val" ]]; then
+      dst_val="$(read_metadata_tag "$tif" "$tag")" || return 1
+      if [[ -z "$dst_val" ]]; then
+        echo "  WARN verify: $tag exists in JPG but not found in TIF"
+      fi
+    fi
+  done
+
+  return "$ok"
+}
+
+copied=0
+skipped=0
+failed=0
+
+echo "Scanning: $root_dir"
+
+shopt -s nullglob nocaseglob
+tif_files=("$root_dir"/*.tif "$root_dir"/*.tiff)
+shopt -u nocaseglob
+
+for tif in "${tif_files[@]}"; do
+  if [[ ! -f "$tif" ]]; then
+    continue
+  fi
+
+  jpg=""
+  if ! jpg="$(find_matching_jpg "$tif")"; then
+    echo "SKIP  $tif"
+    echo "  Reason: no matching JPG/JPEG found"
+    skipped=$((skipped + 1))
+    continue
+  fi
+
+  echo "COPY  $jpg -> $tif"
+
+  # Copy relevant metadata blocks that FacetagCollage depends on and benefits from.
+  # - XMP: contains title/owner/region/person tags
+  # - IPTC: location/contact fallbacks
+  # - EXIF + ICC profile: useful capture/color metadata
+  if ! exiftool -overwrite_original -P \
+      -TagsFromFile "$jpg" \
+      -XMP:All -IPTC:All -EXIF:All -ICC_Profile \
+      "$tif" >/dev/null; then
+    echo "  FAIL copy: exiftool write failed"
+    failed=$((failed + 1))
+    continue
+  fi
+
+  if verify_pair "$jpg" "$tif"; then
+    echo "  OK verify"
+    copied=$((copied + 1))
+  else
+    echo "  FAIL verify"
+    failed=$((failed + 1))
+  fi
+done
+
+echo
+echo "Summary"
+echo "  Copied+Verified: $copied"
+echo "  Skipped:         $skipped"
+echo "  Failed:          $failed"
+
+if [[ $failed -gt 0 ]]; then
+  exit 1
+fi
+
+exit 0

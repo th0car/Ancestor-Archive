@@ -15,11 +15,24 @@
     "format:check": "prettier --check .",
     "prepare": "husky",
     "start": "node dist/index.js",
+    "collage": "node dist/collage/index.js",
+    "metadata:copy-to-tif": "./scripts/metadata-copy-to-tif",
+    "metadata:delete-face-regions": "./scripts/delete-face-region-metadata",
+    "convert:psd-to-tif": "./scripts/psd-to-tif.sh",
+    "pretest": "npm run build",
     "test": "node --test tests/*.test.ts",
     "wikitree:update": "npm run build && node dist/wikitree-update.js"
   },
   "author": "",
   "license": "ISC",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "canvas": "^3.2.3",
+    "exiftool-vendored": "^36.0.0",
+    "sharp": "^0.35.3"
+  },
   "devDependencies": {
     "@types/node": "^26.1.0",
     "@typescript-eslint/eslint-plugin": "^8.31.1",

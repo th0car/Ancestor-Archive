@@ -1,0 +1,21 @@
+{
+  "paths": {
+    "archiveRoot": "/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data",
+    "photos": "photos",
+    "exportData": "export-data",
+    "persons": "persons",
+    "site": "site",
+    "appAssets": "app-assets"
+  },
+  "layout": {
+    "collageAssets": "collage_assets",
+    "siteAssets": "assets",
+    "sitePhotos": "photos",
+    "sitePeople": "people",
+    "sitePhotoAssets": "photos",
+    "sitePersonAssets": "persons",
+    "siteAppAssets": "app",
+    "personMainImagesSuffix": "_MainImages",
+    "wikiTreeLogo": "wikitree_logo.jpg"
+  }
+}

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+
+set -u
+
+usage() {
+  cat <<'EOF'
+Usage: delete-face-region-metadata <image-file> | --photo <id> [--extension <ext>]
+
+Deletes common face-region metadata from a single image file.
+Supported inputs: .tif, .tiff, .jpg, .jpeg (any case)
+
+Example:
+  delete-face-region-metadata /path/to/00002.tif
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ "${1:-}" == "--photo" ]]; then
+  source "$(dirname -- "${BASH_SOURCE[0]}")/resolve-photo.sh"
+  image="$(resolve_photo_input delete "$@")" || exit 2
+else
+  if [[ $# -ne 1 ]]; then
+    usage
+    exit 2
+  fi
+  image="$1"
+fi
+
+if [[ ! -f "$image" ]]; then
+  echo "ERROR: File not found: $image" >&2
+  exit 2
+fi
+
+if ! command -v exiftool >/dev/null 2>&1; then
+  echo "ERROR: exiftool is required but was not found in PATH." >&2
+  exit 2
+fi
+source "$(dirname -- "${BASH_SOURCE[0]}")/metadata-utils.sh"
+
+case "${image,,}" in
+  *.tif|*.tiff|*.jpg|*.jpeg) ;;
+  *)
+    echo "ERROR: Unsupported file extension. Use TIF/TIFF/JPG/JPEG." >&2
+    exit 2
+    ;;
+esac
+
+echo "Deleting face region metadata from: $image"
+
+# Remove known face-region metadata groups used by common tools.
+if ! exiftool -overwrite_original -P \
+  -XMP-mwg-rs:RegionInfo= \
+  -XMP-mwg-rs:Regions= \
+  -RegionInfo= \
+  -MPRegion2= \
+  -MWG:RegionInfo= \
+  -XMP-iptcExt:PersonInImage= \
+  "$image" >/dev/null; then
+  echo "ERROR: Failed to write metadata changes." >&2
+  exit 1
+fi
+
+failed=0
+
+for tag in \
+  "XMP-mwg-rs:RegionInfo" \
+  "XMP-mwg-rs:Regions" \
+  "RegionInfo" \
+  "MPRegion2" \
+  "MWG:RegionInfo" \
+  "XMP-iptcExt:PersonInImage"; do
+  value="$(read_metadata_tag "$image" "$tag")" || exit 1
+  if [[ -n "$value" ]]; then
+    echo "FAIL verify: $tag still present"
+    failed=1
+  fi
+done
+
+if [[ $failed -ne 0 ]]; then
+  exit 1
+fi
+
+echo "OK: face region metadata removed and verified"
+exit 0

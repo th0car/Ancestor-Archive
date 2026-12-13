@@ -1,6 +1,6 @@
 # Ancestor-Archive
 
-Ancestor-Archive is a static site generator for genealogy photo archives. It scans a `photos/` folder, reads `*_collage_data.json` files, derives people directly from the unique `personId` values found there, and writes a browsable HTML site with no JavaScript.
+Ancestor-Archive creates collage exports from face-tagged images and generates a static genealogy photo archive. The site generator scans the exported photos, reads `*_collage_data.json` files, derives people from the unique `personId` values found there, and writes a browsable HTML site with no JavaScript.
 
 ## What it generates
 
@@ -118,13 +118,57 @@ The person data controls generated text and metadata:
 
 ## Build and run
 
+### Configuration
+
+Edit the repository's [config.json](config.json) before running commands:
+
+- `paths.archiveRoot`: base directory for archive data.
+- `paths.photos`, `paths.exportData`, `paths.persons`: source photos, collage
+  exports and person data. Relative values are resolved from `archiveRoot`.
+- `paths.site`, `paths.appAssets`: generated site and application assets.
+  Relative values are resolved from the directory containing `config.json`.
+- `layout`: names of the collage and site subdirectories, person-image
+  suffix and WikiTree logo file. Each value must be a single name, not a path.
+
+`layout.sitePhotos`, `layout.sitePeople` and `layout.siteAssets` are directories
+inside the site. `layout.sitePhotoAssets`, `layout.sitePersonAssets` and
+`layout.siteAppAssets` are directories inside `layout.siteAssets`.
+`layout.collageAssets` is inside each photo's export directory;
+`layout.personMainImagesSuffix` is appended to the person prefix in the
+persons directory.
+
+The site directory names must be distinct, as must the three asset subdirectory
+names. Photo IDs and person IDs determine per-item paths and filenames; they
+are not stored in the configuration.
+
+Set `ANCESTOR_ARCHIVE_CONFIG` to use another config file. Existing environment
+variables and site CLI options remain supported: explicit CLI paths take
+precedence over environment variables, which take precedence over config.
+Relative environment and CLI paths are resolved from the current directory.
+`ANCESTOR_ARCHIVE_ROOT` changes the base used for relative archive data paths;
+absolute config paths remain unchanged.
+`ANCESTOR_ARCHIVE_EXPORT_DIR`, `ANCESTOR_ARCHIVE_PERSONS_DIR` and
+`ANCESTOR_ARCHIVE_OUTPUT_DIR` override those individual paths.
+`ANCESTOR_ARCHIVE_PHOTOS_ROOT` overrides the site generator's exported-photo
+input, not the source-photo root used for photo IDs.
+
+Node.js 22 or newer is required. Collage creation also needs ExifTool on `PATH`:
+`exiftool-vendored` reads image metadata, while the system `exiftool` copies metadata
+to the exported JPEG. ImageMagick 7 (`magick`) is needed for PSD conversion.
+The supplied Nix shell includes these tools and native image libraries; on NixOS,
+enter it before installing dependencies or running the collage:
+
+```bash
+nix-shell
+```
+
 Install dependencies:
 
 ```bash
 npm install
 ```
 
-Build the TypeScript generator:
+Build both the site generator and collage command:
 
 ```bash
 npm run build
@@ -144,9 +188,88 @@ node dist/index.js --photos ./photos --out ./site
 
 ### Command-line options
 
-- `--photos <dir>`: exported photo root, default `/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/export-data`
-- `--personsDir <dir>`: person JSON root, default `/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons`
-- `--out <dir>`: output directory, default `./site`
+- `--photos <dir>`: exported photo root; defaults to `paths.exportData`.
+- `--personsDir <dir>`: person JSON root; defaults to `paths.persons`.
+- `--out <dir>`: output directory; defaults to `paths.site`.
+- `--concurrency <n>`: positive integer controlling concurrent portrait copies.
+
+**Warning:** site generation deletes and recreates the entire output directory.
+Choose an output directory that contains no files you need to keep.
+The generator refuses output directories that overlap configured or selected
+source directories. It checks person files and rejects duplicate photo IDs
+before deleting the existing site.
+
+## Create a collage export
+
+The collage command reads MWG-RS face regions, renders the image with labeled
+face crops and image metadata, and creates the files consumed by the site.
+The collage functionality and image scripts originate from
+[FacetagCollage](https://github.com/th0car/FacetagCollage).
+The expected source layout is `<paths.photos>/<id>/<id>.<extension>`.
+Supply the numeric photo ID, retaining any leading zeroes:
+
+```bash
+npm run build
+npm run collage -- --photo 00002 --standard
+```
+
+If more than one supported file matches the ID, specify its extension, for
+example `--photo 00002 --extension tif`. Supported collage inputs are JPG,
+JPEG, TIF, TIFF, PNG, WebP, GIF and AVIF; convert PSD first. An explicit image
+path is also accepted for compatibility.
+
+The command writes the JPEG to `<paths.exportData>/<id>/<id>.jpg` and the
+collage, thumbnails and JSON to the configured `layout.collageAssets` directory
+inside that folder. This configured export root is used even for an explicit
+image path. The image's folder name and basename should match for the site
+generator. Re-running can overwrite files in that export folder; older person
+thumbnails are not removed. The source image is not modified.
+The collage command refuses to export into the source image directory.
+
+Coordinate flags are selected explicitly:
+
+- `--standard` (default) or `--xnview`: top-left origin.
+- `--digikam`: bottom-right origin; both axes are inverted.
+
+Face regions use normalized center coordinates and dimensions. Crops are
+enlarged by 20%, kept within the image bounds and displayed at a common height
+without forcing them to be square. Faces are ordered left to right according
+to the selected coordinate system; it is not auto-detected.
+
+The title (`dc:title` or Photoshop headline) and owner (XMP rights owner or
+Photoshop source) are required. Missing optional metadata produces warnings.
+Images without face regions still get a collage and export with an empty people
+list. Invalid face coordinates and failed thumbnail creation stop the command
+with an error; partial export files can remain.
+
+Then run `npm start` to generate the site from the default export directory, or
+pass `--photos`, `--personsDir` and `--out` as shown above. The collage command
+does not automatically generate the site.
+
+## Image helper scripts
+
+These are also available directly under [scripts/](scripts/):
+
+```bash
+npm run metadata:copy-to-tif -- --photo 00002
+npm run metadata:delete-face-regions -- --photo 00002 --extension tif
+npm run convert:psd-to-tif -- --photo 00002
+```
+
+Photo-ID commands resolve files from `paths.photos`. The face-region deletion
+command requires `--extension` if more than one supported image matches.
+Build first (`npm run build`) to use IDs. Existing explicit path forms also work:
+
+| npm command                                       | Input                                            | Effect                                                                                                                                     |
+| ------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run metadata:copy-to-tif -- <folder>`        | A folder of matching JPG/JPEG and TIF/TIFF files | Copies metadata into matching TIFFs, non-recursively, then verifies it.                                                                    |
+| `npm run metadata:delete-face-regions -- <image>` | One JPG/JPEG or TIF/TIFF                         | Removes face-region metadata in place and verifies removal.                                                                                |
+| `npm run convert:psd-to-tif -- <image.psd>`       | One PSD                                          | Writes a flattened, lossless LZW TIFF beside it, preserving dimensions and detected bit depth while stripping metadata and color profiles. |
+
+The first two commands require `exiftool`; the third requires ImageMagick 7
+`magick`. They modify or overwrite destination files without making backups.
+Work on copies if the originals must be preserved. Metadata verification errors
+cause the commands to fail rather than report success.
 
 ## Development
 
@@ -168,6 +291,15 @@ Lint the project:
 npm run lint
 ```
 
+Run tests (including image processing and the scripts):
+
+```bash
+nix-shell --run 'npm test'
+```
+
+Outside Nix, the tests require the same native libraries, `exiftool` and
+ImageMagick `magick` on `PATH`. Tests use temporary images and directories.
+
 Format files:
 
 ```bash
@@ -183,12 +315,8 @@ npm run format
 
 ## Archive SOURCE folder
 
-The default source paths point to the SATA archive:
-
-```text
-/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/export-data/
-/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.21-archives-structured/Ancestor-Archive-Data/persons/
-```
+The default source paths point to the SATA archive and are configured in
+[config.json](config.json).
 
 Run the generator without source arguments:
 
@@ -225,6 +353,8 @@ Update one person from the external persons data folder:
 
 ```bash
 npm run wikitree:update -- TM0009
+npm run wikitree:update -- --person TM0009
+npm run wikitree:update -- --wikitree Gustafsson-2021
 ```
 
 An optional persons directory can be supplied:
@@ -253,6 +383,9 @@ Calculate `calc_display_name` for every person without an API lookup:
 npm run wikitree:update -- --all
 ```
 
+The bulk update validates all person files before writing. A write failure can
+still leave earlier files updated, so keep backups of the person data.
+
 Direct execution is also supported:
 
 ```bash
@@ -260,6 +393,13 @@ Direct execution is also supported:
 ./src/wikitree-update.ts --Gustafsson-2021
 ./src/wikitree-update.ts --all
 ```
+
+## Code structure
+
+- [src/site-generator/](src/site-generator/): photo scanning, person lookup, asset copying and site rendering.
+- [src/persons/](src/persons/): person-file access, display names and WikiTree updates.
+- [src/collage/](src/collage/): metadata, face geometry, rendering and export.
+- [scripts/](scripts/): image helper commands and shared shell helpers.
 
 ## Metadata resolution
 
