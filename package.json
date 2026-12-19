@@ -4,7 +4,8 @@
   "description": "Structured Photo and Document archive for Genealogy projects",
   "main": "dist/index.js",
   "bin": {
-    "wikitree-update": "src/wikitree-update.ts"
+    "wikitree-update": "src/wikitree-update.ts",
+    "gedcom-import": "src/gedcom-import.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -22,7 +23,8 @@
     "convert:psd-to-tif": "./scripts/psd-to-tif.sh",
     "pretest": "npm run build",
     "test": "node --test tests/*.test.ts",
-    "wikitree:update": "npm run build && node dist/wikitree-update.js"
+    "wikitree:update": "npm run build && node dist/wikitree-update.js",
+    "gedcom:import": "npm run build && node dist/gedcom-import.js"
   },
   "author": "",
   "license": "ISC",

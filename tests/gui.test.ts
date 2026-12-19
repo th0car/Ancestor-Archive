@@ -95,7 +95,13 @@ test(
     const mock = path.join(root, "mock-fetch.cjs");
     await writeFile(
       mock,
-      'globalThis.fetch = async () => new Response(null, { status: 429, headers: { "Retry-After": "120" } });\n',
+      `globalThis.fetch = async (input) =>
+        new URL(input).searchParams.get("key") === "Imported-1"
+          ? new Response(JSON.stringify([{ status: 0, person: {
+              FirstName: "Proper", RealName: "Preferred", LastNameAtBirth: "Surname"
+            } }]))
+          : new Response(null, { status: 429, headers: { "Retry-After": "120" } });
+      `,
     );
     const mockBin = path.join(root, "bin");
     const firefox = path.join(mockBin, "firefox");
@@ -239,6 +245,83 @@ test(
       values: { fullName: "Duplicate" },
     });
     assert.match((await duplicate.json()).error, /already exists/u);
+
+    const gedcomFile = path.join(root, "import.ged");
+    await writeFile(
+      gedcomFile,
+      `0 HEAD
+1 CHAR UTF-8
+0 @IMPORT@ INDI
+1 NAME New /Arrival/
+1 BIRT
+2 DATE 1900
+2 PLAC Sweden
+0 @ENRICH@ INDI
+1 NAME Enriched /Arrival/
+0 TRLR
+`,
+    );
+    const importRequest = {
+      action: "import-person",
+      gedcomId: "@IMPORT@",
+      prefix: "TM",
+      gedcomFile,
+      wikiTreeId: "",
+    };
+    assert.equal((await post("/api/run", importRequest, "http://evil.example")).status, 403);
+    const missingImport = await post("/api/run", { ...importRequest, gedcomId: "@MISSING@" });
+    assert.equal(missingImport.status, 400);
+    assert.match((await missingImport.json()).error, /was not found/u);
+    const beforeImport = await readFile(personFile, "utf8");
+    const failedImport = await post("/api/run", { ...importRequest, wikiTreeId: "Limited-1" });
+    assert.equal(failedImport.status, 400);
+    assert.match((await failedImport.json()).error, /HTTP 429/u);
+    assert.equal(await readFile(personFile, "utf8"), beforeImport);
+    const imported = await post("/api/run", importRequest);
+    assert.equal(imported.status, 200);
+    const importResult = await imported.json();
+    assert.equal(importResult.personKey, "TM0002_new-arrival-1900");
+    const afterImport = await readFile(personFile, "utf8");
+    assert.deepEqual(JSON.parse(afterImport)[importResult.personKey], {
+      fullName: "New Arrival",
+      yearOfBirth: 1900,
+      placeOfBirth: "Sweden",
+      gedcomId: "IMPORT",
+      wikitreeId: "",
+      mainImage: "",
+      calc_display_name: "New Arrival",
+    });
+    const repeatedImport = await post("/api/run", importRequest);
+    assert.equal(repeatedImport.status, 400);
+    assert.match((await repeatedImport.json()).error, /Possible duplicate/u);
+    assert.equal(await readFile(personFile, "utf8"), afterImport);
+    const enriched = await post("/api/run", {
+      ...importRequest,
+      gedcomId: "@ENRICH@",
+      wikiTreeId: "Imported-1",
+    });
+    assert.equal(enriched.status, 200);
+    const enrichedKey = (await enriched.json()).personKey;
+    const enrichedEntry = JSON.parse(await readFile(personFile, "utf8"))[enrichedKey];
+    assert.equal(enrichedEntry.wikitreeId, "Imported-1");
+    assert.equal(enrichedEntry.calc_display_name, "Preferred Surname");
+    assert.equal((await post("/api/run", { ...importRequest, gedcomFile: 42 })).status, 400);
+    const beforeRename = await (await fetch(`${base}/api/people`)).json();
+    const movedKey = "NF0001_renamed";
+    const moved = await post("/api/person", {
+      key: movedKey,
+      originalKey: enrichedKey,
+      expectedRevision: beforeRename.revisions.TM,
+      targetExpectedRevision: beforeRename.revisions.NF,
+      isNew: false,
+      values: {},
+    });
+    assert.equal(moved.status, 200, JSON.stringify(await moved.json()));
+    assert.equal(Object.hasOwn(JSON.parse(await readFile(personFile, "utf8")), enrichedKey), false);
+    assert.deepEqual(
+      JSON.parse(await readFile(path.join(persons, "persons-NF.json"), "utf8"))[movedKey],
+      enrichedEntry,
+    );
 
     await copyFile(photo, path.join(photoDir, "00001.JPG"));
     const collage = await post("/api/run", {

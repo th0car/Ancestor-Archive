@@ -247,6 +247,12 @@ summary {
   grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
   gap: 1.5rem;
 }
+.gedcom-import {
+  margin-bottom: 1.25rem;
+}
+.gedcom-import .muted {
+  margin-top: 0.75rem;
+}
 .people-list {
   max-height: 520px;
 }

@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { ArchiveConfig } from "../config";
+import { DEFAULT_GEDCOM_FILE, importGedcomPerson } from "../persons/gedcom";
 import { escapeAttribute } from "../site-generator/html";
 import { listPeople, savePerson } from "./persons";
 import {
@@ -99,10 +100,39 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
   let active = false;
   let server: http.Server;
 
-  async function runOperation(input: unknown): Promise<string> {
+  async function runOperation(input: unknown): Promise<{ output: string; personKey?: string }> {
     const request = object(input);
     const action = request.action;
     if (typeof action !== "string") throw new Error("An action is required");
+    if (action === "import-person") {
+      if (
+        typeof request.gedcomId !== "string" ||
+        !request.gedcomId.trim() ||
+        typeof request.prefix !== "string" ||
+        (request.wikiTreeId !== undefined && typeof request.wikiTreeId !== "string") ||
+        (request.gedcomFile !== undefined && typeof request.gedcomFile !== "string")
+      ) {
+        throw new Error("GEDCOM import requires an ID, person prefix and valid text fields");
+      }
+      const result = await importGedcomPerson({
+        gedcomId: request.gedcomId,
+        prefix: request.prefix,
+        wikiTreeId:
+          typeof request.wikiTreeId === "string" && request.wikiTreeId.trim()
+            ? request.wikiTreeId.trim()
+            : undefined,
+        gedcomFile: path.resolve(
+          typeof request.gedcomFile === "string" && request.gedcomFile.trim()
+            ? request.gedcomFile.trim()
+            : DEFAULT_GEDCOM_FILE,
+        ),
+        personsDir: config.paths.persons,
+      });
+      return {
+        output: `Created ${result.personKey} in ${result.filePath}`,
+        personKey: result.personKey,
+      };
+    }
     let command = process.execPath;
     let args: string[];
     if (action === "site") {
@@ -176,7 +206,9 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
       }
     }
     const result = await exec(command, args, { cwd: projectRoot, maxBuffer: 8 * 1024 * 1024 });
-    return [result.stdout, result.stderr].filter(Boolean).join("\n") || "Operation completed.";
+    return {
+      output: [result.stdout, result.stderr].filter(Boolean).join("\n") || "Operation completed.",
+    };
   }
 
   async function handle(
@@ -215,6 +247,7 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
             name === "index.html"
               ? content
                   .replace("__GUI_TOKEN__", token)
+                  .replace("__GEDCOM_FILE__", escapeAttribute(DEFAULT_GEDCOM_FILE))
                   .replace(
                     "__ARCHIVE_INDEX_URL__",
                     escapeAttribute(pathToFileURL(path.join(config.paths.site, "index.html")).href),
@@ -266,7 +299,7 @@ export function createGuiServer(config: ArchiveConfig, projectRoot: string): htt
             await openSiteInFirefox(config.paths.site);
             sendJson(200, { output: "Requested a new Firefox window for the archive site." });
           } else if (url.pathname === "/api/run") {
-            sendJson(200, { output: await runOperation(input) });
+            sendJson(200, await runOperation(input));
           } else {
             sendJson(404, { error: "Not found" });
           }

@@ -27,6 +27,7 @@ const fields = [
   "wt_current_name",
 ];
 const form = $("#person-form");
+const importForm = $("#gedcom-import-form");
 
 function status(text, error = false) {
   $("#status").textContent = text;
@@ -90,6 +91,9 @@ function updateButtons() {
   $("#refresh-people").disabled = state.busy;
   $("#open-site").setAttribute("aria-disabled", String(state.busy));
   $("#update-person").disabled = state.busy || state.isNew || !state.person;
+  importForm.querySelectorAll("input, select, button").forEach((control) => {
+    control.disabled = state.busy;
+  });
 }
 
 async function loadPhotos() {
@@ -175,7 +179,6 @@ function selectPerson(person) {
   $("#person-hint").hidden = true;
   $("#person-heading").textContent = person ? `Edit ${person.key}` : "Add person";
   form.elements.namedItem("key").value = person?.key ?? "";
-  form.elements.namedItem("key").readOnly = Boolean(person);
   for (const field of fields) {
     const value = person?.entry[field];
     form.elements.namedItem(field).value =
@@ -219,7 +222,12 @@ async function runOperation(data) {
         await loadPhotos();
         if (state.photo) await selectPhoto(state.photo, { throwOnError: true });
       }
-      if (["update-all", "update-person"].includes(data.action)) await loadPeople();
+      if (data.action === "import-person") {
+        state.person = { key: result.personKey };
+        state.isNew = false;
+        $("#people-search").value = "";
+        await loadPeople();
+      } else if (["update-all", "update-person"].includes(data.action)) await loadPeople();
     } catch (error) {
       status(`Operation completed, but refreshing the view failed: ${error.message}`, true);
     }
@@ -372,6 +380,15 @@ $("#update-person").addEventListener("click", () => {
     "Update this person's missing WikiTree fields? The person file will be modified, and unsaved form edits will be discarded. No backup is created.",
   );
 });
+importForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (state.busy || !confirmDiscardPerson()) return;
+  const data = Object.fromEntries(new FormData(importForm));
+  await perform(
+    { action: "import-person", ...data },
+    `Import ${data.gedcomId} into persons-${data.prefix}.json? A new entry will be created if no duplicate is found. No backup is created.`,
+  );
+});
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const key = form.elements.namedItem("key").value.trim();
@@ -380,8 +397,12 @@ form.addEventListener("submit", async (event) => {
     status("Enter a person key with a supported prefix: TM, TF, NM, NF, EX or CU.", true);
     return;
   }
-  if (!window.confirm(`Save ${key}? The person file will be modified. No backup is created.`))
-    return;
+  const originalKey = state.isNew ? undefined : state.person?.key;
+  const renamed = originalKey && originalKey !== key;
+  const confirmation = renamed
+    ? `Rename ${originalKey} to ${key}? Changing the prefix moves the entry to another person file. Photo filenames, face tags, collage references and generated pages will NOT be updated. Existing links may break. No backup is created.`
+    : `Save ${key}? The person file will be modified. No backup is created.`;
+  if (!window.confirm(confirmation)) return;
   state.busy = true;
   updateButtons();
   status("Saving person…");
@@ -392,10 +413,18 @@ form.addEventListener("submit", async (event) => {
         .map((field) => [field, form.elements.namedItem(field).value])
         .filter(([field, value]) => value !== state.initialValues[field]),
     );
-    await api("/api/person", { key, expectedRevision, isNew: state.isNew, values });
+    await api("/api/person", {
+      key,
+      originalKey,
+      expectedRevision,
+      isNew: state.isNew,
+      values,
+      targetExpectedRevision: state.revisions[key.slice(0, 2)],
+    });
     saved = true;
     state.person = { key };
     state.isNew = false;
+    if (renamed) $("#people-search").value = "";
     await loadPeople();
     status("Person saved.");
     $("#output").textContent = `Saved ${key}.`;

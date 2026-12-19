@@ -52,3 +52,16 @@ which metadata field is used to populate the place: data?
 npm start
 npm start
 npm start
+nix-shell
+npm run collage -- --photo 00002 --standard
+npm start
+nix-shell --run 'npm run gui'
+nix-shell --run 'npm run gui'
+nix-shell --run 'npm run gui'
+nix-shell --run 'npm run gui'
+nix-shell --run 'npm run gui'
+nix-shell --run 'npm run gui'
+nix-shell
+nix-shell
+ --run 'npm run gui'
+nix-shell --run 'npm run gui'

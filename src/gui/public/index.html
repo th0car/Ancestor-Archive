@@ -111,6 +111,42 @@
           </div>
         </div>
         <p id="people-warning" class="warning" hidden></p>
+        <details id="gedcom-import" class="gedcom-import">
+          <summary>Import from GEDCOM</summary>
+          <form id="gedcom-import-form">
+            <p class="muted">
+              Import one person into the configured persons directory. Duplicate checks run before
+              saving; a missing ID or failed WikiTree lookup leaves the file unchanged. No backup is
+              created.
+            </p>
+            <div class="form-grid">
+              <label>
+                GEDCOM ID
+                <input name="gedcomId" required placeholder="@I75905091@" />
+              </label>
+              <label>
+                Person file initials
+                <select name="prefix">
+                  <option value="TM">TM</option>
+                  <option value="TF">TF</option>
+                  <option value="NM">NM</option>
+                  <option value="NF">NF</option>
+                  <option value="EX">EX</option>
+                  <option value="CU">CU</option>
+                </select>
+              </label>
+              <label>
+                WikiTree ID (optional)
+                <input name="wikiTreeId" placeholder="Gustafsson-1388" />
+              </label>
+              <label>
+                GEDCOM file on this computer
+                <input name="gedcomFile" value="__GEDCOM_FILE__" />
+              </label>
+            </div>
+            <button type="submit">Import person</button>
+          </form>
+        </details>
         <div class="people-layout">
           <div>
             <label for="people-search">Filter people</label>
@@ -121,6 +157,8 @@
             <h3 id="person-heading">Edit person</h3>
             <p class="muted">
               Other fields in the person record are preserved. Save recalculates the display name.
+              You can edit the person key, including its prefix to move between person files.
+              Renaming does not update photo filenames, face tags or existing archive references.
             </p>
             <div class="form-grid">
               <label>Person key <input name="key" required placeholder="TM0001_name" /></label>

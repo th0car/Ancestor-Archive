@@ -205,6 +205,24 @@ updates. Person forms preserve fields they do not edit; saving recalculates the
 display name. Metadata and face tags are displayed but cannot be edited in the
 interface.
 
+Under **People**, expand **Import from GEDCOM**, enter the GEDCOM ID and person
+file initials, and optionally supply a WikiTree ID. The GEDCOM path is prefilled
+with the Arkiv Digital export location and can be changed to another local file.
+Confirm **Import person** to run the same checks and import as the command-line
+tool. On success, the people list refreshes and the new entry opens for editing;
+errors are shown in the activity panel without creating an entry.
+
+The **Person key** field is editable for existing people. Saving a changed key
+renames the entry; changing its two-letter prefix moves it to that prefix's
+person file. Existing fields are retained, and collisions with another canonical
+person ID are rejected. Both file revisions are checked when moving between
+files. The destination is saved before removing the source; on a source-save
+failure the destination is restored when safe. A crash or failed restoration can
+leave entries in both files, so review both files if an error asks you to do so.
+Renaming does **not** update photo filenames, face tags, collage metadata,
+portrait filenames or generated pages. The confirmation warns about these
+consequences; keep backups and update affected references yourself.
+
 After generating the site, **Open generated archive in Firefox** opens its configured
 `index.html` in a new Firefox window. Firefox must be available on `PATH` when
 starting the GUI.
@@ -396,6 +414,45 @@ export-data/00002/collage_assets/00002_collage_data.json
 ```
 
 Collage thumbnails may use `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, or `.avif` filenames.
+
+## Import one person from Arkiv Digital GEDCOM
+
+Create a person in `persons-TM.json` (or another supported prefix file):
+
+```bash
+npm run gedcom:import -- '@I75905091@' TM
+# Optionally append the person's WikiTree profile ID:
+npm run gedcom:import -- '@I75905091@' TM Gustavsson-123
+```
+
+The default input is
+`/media/sata500/docs/life-admin-system/10-19-life-admin/17.genealogy/17.51-backups-from-services/gedcom/arkiv-digital/ArkivDigital_Mitt+Släktträd.ged`.
+The persons directory comes from configuration, including environment overrides.
+Override either path with `--gedcom /path/to/export.ged` or
+`--persons /path/to/persons`. Use `--help` for usage.
+
+The command imports only the requested individual, not relatives. It requires
+a UTF-8 GEDCOM and stops without writing if the ID is absent or the person has
+no name. It extracts `fullName` (removing GEDCOM surname delimiters and Arkiv
+Digital's preferred-name `*` markers), `yearOfBirth`, and `placeOfBirth`.
+Missing birth fields are empty strings; a date containing multiple years
+does not produce a single birth year. `gedcomId` is stored without `@` delimiters.
+
+Before creating anything, it checks all supported person files for matching
+GEDCOM IDs, WikiTree IDs, or normalized full name plus birth year. This last
+check helps catch duplicates when export IDs change, but is not proof of
+identity. Possible duplicates stop the command for manual review; existing
+entries are never updated by this command. Name changes or missing birth years
+can still prevent this check from finding a duplicate.
+
+The new key uses the target prefix's highest index plus one, padded to at
+least four digits, followed by a name slug and birth year when available.
+The entry includes an empty `mainImage` and a calculated display name.
+If a WikiTree ID is supplied, the existing API integration populates the
+`wt_*` name fields before saving. An invalid ID or failed API lookup leaves
+the person file unchanged. Keep backups: the command detects target-file
+changes during saving and refuses to replace symbolic-link person files,
+but does not create backups.
 
 ## WikiTree person update
 
